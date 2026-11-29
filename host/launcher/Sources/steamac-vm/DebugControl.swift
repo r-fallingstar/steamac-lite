@@ -39,6 +39,7 @@ import Foundation
 ///                         retry, close, dsn, dump)
 ///   update …              new-version check (UpdateChecker.control: check, startup, press
 ///                         download|skip|later|ok|releases, dump PATH, state)
+///   export-vrchat-photos  App menu > Export VRChat Photos to Mac…
 ///   pad on|off|test [N] | state  GamepadBridge.control: a guest pad for player N (1 if not
 ///                         given) without a controller (as --input-selftest) / follow the
 ///                         controller again; press A + push the left stick; log the guest pads
@@ -216,6 +217,7 @@ enum DebugControl {
             if !LauncherSettings.shared.set(args[0], value) { log("control: set: unknown key or bad value") }
         case "report": MainActor.assumeIsolated { ReportControl.handle(args) }
         case "update": UpdateChecker.shared.control(args)
+        case "export-vrchat-photos": lifecycle.menuVRChatPhotos()
         case "stats": GameStatsStore.shared.control(args, tracker: gameStats)
         case "pad":
             guard let gamepad else { log("control: no gamepad bridge (--no-gamepad)"); break }

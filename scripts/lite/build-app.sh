@@ -165,6 +165,14 @@ for unit in steamac-vrchat-setup.service steam.service.d/70-steamac-vrchat-setup
     mkdir -p "$LAYER/usr/lib/systemd/user/$(dirname "$unit")"
     install -m644 "guest/layer/usr/lib/systemd/user/$unit" "$LAYER/usr/lib/systemd/user/$unit"
 done
+# App menu > Export VRChat Photos to Mac…: the Mac's export folder (virtio-fs fx.photos) and its copier.
+PHOTO_MOUNT='run-steamac\x2dvrchat\x2dphotos.mount'
+install -m755 guest/layer/usr/lib/steamac/vrchat-photos "$LAYER/usr/lib/steamac/vrchat-photos"
+install -m644 "guest/layer/usr/lib/systemd/system/$PHOTO_MOUNT" "$LAYER/usr/lib/systemd/system/$PHOTO_MOUNT"
+ln -sfn "../$PHOTO_MOUNT" "$LAYER/usr/lib/systemd/system/multi-user.target.wants/$PHOTO_MOUNT"
+install -m644 guest/layer/usr/lib/systemd/user/steamac-vrchat-photos.service "$LAYER/usr/lib/systemd/user/"
+mkdir -p "$LAYER/usr/lib/systemd/user/default.target.wants"
+ln -sfn ../steamac-vrchat-photos.service "$LAYER/usr/lib/systemd/user/default.target.wants/steamac-vrchat-photos.service"
 # The guest OpenVR runtime must match this fork's source, including controller calibration.
 VR_RUNTIME=${VR_RUNTIME_OVERRIDE:-$OUT/vr/runtime/bin/linux64/vrclient.so}
 VR_MANIFEST=$(dirname "$VR_RUNTIME")/runtime-build.json

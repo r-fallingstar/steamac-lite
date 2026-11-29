@@ -870,6 +870,63 @@
         }
       }
     },
+    "%lld of %lld": {
+      "comment": "VRChat photo export progress: photos processed of photos found",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / %lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld из %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld / %lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld photos could not be copied. Make sure the Mac has enough free space, then try again.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$lld枚中%1$lld枚の写真をコピーできませんでした。Macの空き容量を確認してから、もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진 %2$lld장 중 %1$lld장을 복사하지 못했습니다. Mac의 여유 공간을 확인한 후 다시 시도하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось скопировать %lld из %lld фото. Убедитесь, что на Mac достаточно свободного места, и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$lld 张照片中有 %1$lld 张无法复制。请确认 Mac 有足够的可用空间，然后重试。"
+          }
+        }
+      }
+    },
     "A \"Loading…\" card over the picture after 2 s without GPU work from SteamOS.": {
       "localizations": {
         "ru": {
@@ -2917,6 +2974,90 @@
         }
       }
     },
+    "Copying VRChat photos stopped": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真のコピーが中断されました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진 복사가 중단되었습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование фото VRChat прервано"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 照片复制已中断"
+          }
+        }
+      }
+    },
+    "Copying VRChat photos…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真をコピーしています…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진을 복사하는 중…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование фото VRChat…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在复制 VRChat 照片…"
+          }
+        }
+      }
+    },
+    "Could not copy VRChat photos": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真をコピーできませんでした"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진을 복사하지 못했습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось скопировать фото VRChat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法复制 VRChat 照片"
+          }
+        }
+      }
+    },
     "Couldn't check for updates": {
       "localizations": {
         "ru": {
@@ -4488,6 +4629,34 @@
         }
       }
     },
+    "Export VRChat Photos to Mac…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真をMacにコピー…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진을 Mac으로 복사…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать фото VRChat на Mac…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将 VRChat 照片复制到 Mac…"
+          }
+        }
+      }
+    },
     "Extracting Steam update": {
       "localizations": {
         "ru": {
@@ -4512,6 +4681,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "Steam 업데이트 압축 해제 중"
+          }
+        }
+      }
+    },
+    "No VRChat photos found": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真が見つかりません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진을 찾을 수 없습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фото VRChat не найдены"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到 VRChat 照片"
+          }
+        }
+      }
+    },
+    "Some VRChat photos could not be copied": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部のVRChatの写真をコピーできませんでした"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "일부 VRChat 사진을 복사하지 못했습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось скопировать часть фото VRChat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分 VRChat 照片无法复制"
           }
         }
       }
@@ -12651,6 +12876,34 @@
         }
       }
     },
+    "SteamOS did not respond": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOSから応答がありません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS가 응답하지 않습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS не отвечает"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS 没有响应"
+          }
+        }
+      }
+    },
     "SteamOS End User License Agreement": {
       "localizations": {
         "ru": {
@@ -12875,6 +13128,34 @@
         }
       }
     },
+    "SteamOS is not ready": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOSの準備ができていません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS가 준비되지 않았습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS не готова"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS 尚未就绪"
+          }
+        }
+      }
+    },
     "SteamOS is not responding…": {
       "localizations": {
         "ru": {
@@ -13044,6 +13325,34 @@
         }
       }
     },
+    "SteamOS reported an error while looking for photos. Try again. If it happens again, choose Report a Problem… in the app menu.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写真の検索中にSteamOSでエラーが発生しました。もう一度お試しください。繰り返し発生する場合は、アプリメニューの「問題を報告…」を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사진을 찾는 중 SteamOS에서 오류가 발생했습니다. 다시 시도하세요. 계속 발생하면 앱 메뉴에서 '문제 보고…'를 선택하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS сообщила об ошибке при поиске фото. Повторите попытку. Если ошибка повторится, выберите «Сообщить о проблеме…» в меню приложения."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS 在查找照片时出错。请重试。如果再次出现，请在应用菜单中选择“报告问题…”。"
+          }
+        }
+      }
+    },
     "SteamOS set up": {
       "localizations": {
         "ru": {
@@ -13096,6 +13405,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "SteamOS를 정상적으로 종료하고 새 설정으로 다시 부팅합니다."
+          }
+        }
+      }
+    },
+    "SteamOS stopped responding while copying. The photos copied so far are in the folder.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー中にSteamOSが応答しなくなりました。それまでにコピーされた写真はフォルダーにあります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사하는 중 SteamOS가 응답하지 않게 되었습니다. 지금까지 복사된 사진은 폴더에 있습니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS перестала отвечать во время копирования. Уже скопированные фото находятся в папке."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制过程中 SteamOS 停止响应。已复制的照片保存在该文件夹中。"
           }
         }
       }
@@ -13690,6 +14027,34 @@
         }
       }
     },
+    "Take a photo with the VRChat camera, then try again. steamac Lite looks in VRChat's default photo folder and in the VRChat folder of SteamOS Pictures.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatのカメラで写真を撮ってから、もう一度お試しください。steamac LiteはVRChatの標準の保存先と、SteamOSのピクチャ内のVRChatフォルダーを確認します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 카메라로 사진을 찍은 후 다시 시도하세요. steamac Lite는 VRChat의 기본 사진 폴더와 SteamOS 사진 폴더 안의 VRChat 폴더를 확인합니다."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сделайте снимок камерой VRChat и повторите попытку. steamac Lite ищет фото в стандартной папке VRChat и в папке VRChat внутри «Изображений» SteamOS."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先用 VRChat 相机拍照，然后重试。steamac Lite 会查找 VRChat 的默认照片文件夹，以及 SteamOS“图片”中的 VRChat 文件夹。"
+          }
+        }
+      }
+    },
     "TCP only": {
       "localizations": {
         "ru": {
@@ -13770,6 +14135,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mac에서 복사한 텍스트와 이미지를 SteamOS에 붙여넣을 수 있으며(Ctrl+V), 반대 방향도 가능합니다. 텍스트는 최대 1 MB, 이미지는 16 MB까지 지원됩니다. 데스크톱 모드도 포함됩니다."
+          }
+        }
+      }
+    },
+    "The folder Pictures > SteamAC VRChat Photos could not be used. If another file or folder has this name, rename it, then choose Restart VM in the app menu.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ピクチャ > SteamAC VRChat Photos」フォルダーを使用できませんでした。同じ名前のファイルやフォルダーがある場合は名前を変更してから、アプリメニューの「VMを再起動」を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'사진 > SteamAC VRChat Photos' 폴더를 사용할 수 없습니다. 같은 이름의 파일이나 폴더가 있으면 이름을 변경한 후 앱 메뉴에서 'VM 재시작'을 선택하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось использовать папку «Изображения > SteamAC VRChat Photos». Если файл или папка с таким именем уже есть, переименуйте их и выберите «Перезапустить ВМ» в меню приложения."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法使用“图片 > SteamAC VRChat Photos”文件夹。如果已有同名的文件或文件夹，请将其重命名，然后在应用菜单中选择“重启虚拟机”。"
           }
         }
       }
@@ -15853,6 +16246,62 @@
         }
       }
     },
+    "VRChat photo export is unavailable": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真のコピーを利用できません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진 복사를 사용할 수 없습니다"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копирование фото VRChat недоступно"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法使用 VRChat 照片复制"
+          }
+        }
+      }
+    },
+    "VRChat photos can be copied once SteamOS has started. If SteamOS is suspended or asleep, resume it first.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChatの写真はSteamOSの起動後にコピーできます。SteamOSが一時停止中またはスリープ中の場合は、先に再開してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRChat 사진은 SteamOS가 시작된 후에 복사할 수 있습니다. SteamOS가 일시 중단되었거나 잠자기 상태이면 먼저 재개하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Фото VRChat можно скопировать после запуска SteamOS. Если SteamOS приостановлена или в режиме сна, сначала возобновите её."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS 启动后即可复制 VRChat 照片。如果 SteamOS 已挂起或处于睡眠状态，请先恢复。"
+          }
+        }
+      }
+    },
     "Vulkan (classic)": {
       "localizations": {
         "ru": {
@@ -15994,6 +16443,34 @@
       }
     },
     "W": {},
+    "Wait until SteamOS has started, then try again. If it happens again, choose Restart VM in the app menu.": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOSの起動が終わるまで待ってから、もう一度お試しください。繰り返し発生する場合は、アプリメニューの「VMを再起動」を選んでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS가 시작될 때까지 기다린 후 다시 시도하세요. 계속 발생하면 앱 메뉴에서 'VM 재시작'을 선택하세요."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дождитесь запуска SteamOS и повторите попытку. Если ошибка повторится, выберите «Перезапустить ВМ» в меню приложения."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请等待 SteamOS 启动完成后重试。如果再次出现，请在应用菜单中选择“重启虚拟机”。"
+          }
+        }
+      }
+    },
     "Waiting for SteamOS to draw…": {
       "localizations": {
         "ru": {
@@ -16074,6 +16551,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "헤드셋 대기 중(페어링 가능)"
+          }
+        }
+      }
+    },
+    "Waiting for SteamOS…": {
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOSの応答を待っています…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SteamOS 응답을 기다리는 중…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидание ответа SteamOS…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在等待 SteamOS…"
           }
         }
       }

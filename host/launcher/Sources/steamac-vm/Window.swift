@@ -1247,7 +1247,7 @@ extension WindowController {
 }
 
 enum MainMenu {
-    static func install(target: AnyObject, settings: Selector, report: Selector, checkForUpdates: Selector, restart: Selector,
+    static func install(target: AnyObject, settings: Selector, report: Selector, checkForUpdates: Selector, photos: Selector?, restart: Selector,
                         suspend: Selector, shutdown: Selector, forceQuit: Selector, fullscreen: Selector, grab: Selector,
                         overlay: Selector, metalHUD: Selector) {
         let main = NSMenu()
@@ -1259,6 +1259,7 @@ enum MainMenu {
         appMenu.addItem(item("Check for Updates…", checkForUpdates, target))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Settings…", settings, target, key: ","))
+        if let photos { appMenu.addItem(item("Export VRChat Photos to Mac…", photos, target)) }
         appMenu.addItem(item("Report a Problem…", report, target))
         appMenu.addItem(.separator())
         // Ctrl+Cmd+S also works while the VM window has the keyboard (WindowController.processKey).

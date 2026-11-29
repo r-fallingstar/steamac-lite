@@ -38,7 +38,7 @@ final class VM {
 
     init(options o: Options, display: DisplayBackend, console: Console, progressPort: ProgressPort?,
          clockPort: ClockPort?, sleepPort: SleepPort?, padPorts: [PadPort], clipboardPort: ClipboardPort?,
-         inputs: VMInputs?, netSocket: String?, cameraPort: CameraPort? = nil) throws {
+         inputs: VMInputs?, netSocket: String?, cameraPort: CameraPort? = nil, photoShare: VRChatPhotoShare? = nil) throws {
         VM.raiseFileLimit()
         try krun("krun_init_log", krun_init_log(KRUN_LOG_TARGET_DEFAULT, o.krunLogLevel, UInt32(KRUN_LOG_STYLE_AUTO), 0))
         ctx = UInt32(try krun("krun_create_ctx", krun_create_ctx()))
@@ -82,7 +82,9 @@ final class VM {
                      krun_add_console_port_inout(ctx, UInt32(con), CameraPort.name, c.guestInputFd, c.guestOutputFd))
         }
 
-        try krun("krun_set_kernel", krun_set_kernel(ctx, o.kernel, STEAMAC_KERNEL_FORMAT_RAW, o.initrd, o.cmdline))
+        // App menu > Export VRChat Photos to Mac…: the export folder (fx.photos) and its session argument.
+        let cmdline = o.cmdline + (photoShare?.attach(to: ctx) ?? "")
+        try krun("krun_set_kernel", krun_set_kernel(ctx, o.kernel, STEAMAC_KERNEL_FORMAT_RAW, o.initrd, cmdline))
 
         for (i, d) in o.disks.enumerated() {
             let id = "vd" + String(UnicodeScalar(UInt8(97 + i)))

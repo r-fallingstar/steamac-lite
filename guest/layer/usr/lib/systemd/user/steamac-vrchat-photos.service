@@ -1,0 +1,11 @@
+[Unit]
+Description=SteamAC VRChat photo export to the Mac
+ConditionKernelCommandLine=steamac.photo_session
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/lib/steamac/vrchat-photos
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

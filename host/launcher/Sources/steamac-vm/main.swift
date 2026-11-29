@@ -194,6 +194,8 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     /// Opens Report a Problem over the VM window.
     var gameProfiles: GameProfileController?
     var report: (() -> Void)?
+    /// App menu > Export VRChat Photos to Mac… (nil: the folder could not be prepared or attached).
+    var photoShare: VRChatPhotoShare?
     private var requestedAt: Date?
     /// SteamOS can take ~2 min to stop (systemd stop-job timeouts) before libkrun exits.
     static let gracePeriod: TimeInterval = 180
@@ -290,6 +292,13 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
         requestedAt == nil && (progress.map { if case .shutdown = $0.state.phase { return false } else { return true } } ?? true)
     }
 
+    /// The SteamOS user session has begun (a guest progress stage or ready; Steam itself may be
+    /// offline or still starting) and SteamOS is neither paused nor shutting down or restarting.
+    var steamOSRunning: Bool {
+        guard requestedAt == nil, suspender?.paused != true, let state = progress?.state else { return false }
+        return state.phase == .running || (state.phase == .boot && BootProgress.guestStages.contains(state.stageId))
+    }
+
     @discardableResult
     func suspend(origin: String) -> Bool {
         guard canPause, let suspender else { return false }
@@ -342,6 +351,14 @@ final class Lifecycle: NSObject, NSApplicationDelegate {
     @objc func menuSettings() { settingsWindow?.show() }
     @objc func menuReport() { report?() }
     @objc func menuCheckForUpdates() { UpdateChecker.shared.menuAction() }
+    @objc func menuVRChatPhotos() {
+        window?.releaseAll()
+        guard let photoShare else {
+            VRChatPhotoShare.showUnavailable(on: window?.window)
+            return
+        }
+        photoShare.export()
+    }
 }
 
 extension Lifecycle: NSMenuItemValidation {
@@ -361,6 +378,7 @@ extension Lifecycle: NSMenuItemValidation {
                                    : String(localized: "Suspend", comment: "App menu: freeze the VM in memory")
             return suspender != nil && requestedAt == nil
         }
+        if item.action == #selector(menuVRChatPhotos) { return !(photoShare?.busy ?? false) }
         return true
     }
 }
@@ -441,9 +459,16 @@ do {
     let camera = cameraPort.map { CameraBridge(port: $0, diagnostics: options.experimentalCamera, syntheticOnly: options.cameraTestPattern) }
     lifecycle.camera = camera
     if options.cameraTestPattern { camera?.startPattern() }
+    // Lite app menu > Export VRChat Photos to Mac…: the folder must be attached before the VM starts.
+    let photoShare = !options.headless && LiteDiagnostics.isLite ? VRChatPhotoShare.prepare() : nil
     let vm = try VM(options: options, display: display, console: console, progressPort: progressPort,
                     clockPort: clockPort, sleepPort: sleepPort, padPorts: padPorts, clipboardPort: clipboardPort,
-                    inputs: inputs, netSocket: Supervisor.netSocket, cameraPort: cameraPort)
+                    inputs: inputs, netSocket: Supervisor.netSocket, cameraPort: cameraPort, photoShare: photoShare)
+    if let photoShare, photoShare.attached {
+        photoShare.steamOSRunning = { lifecycle.steamOSRunning }
+        photoShare.window = { lifecycle.window?.window }
+        lifecycle.photoShare = photoShare
+    }
     lifecycle.vm = vm
     let gamepad = padPorts.isEmpty ? nil : GamepadBridge(ports: padPorts, settings: settings, typeOverride: options.padType)
     let sound = SoundControl()
@@ -627,6 +652,7 @@ do {
     MainActor.assumeIsolated { ReportControl.open = { openReport("control", on: wc.window) } }
     MainMenu.install(target: lifecycle, settings: #selector(Lifecycle.menuSettings), report: #selector(Lifecycle.menuReport),
                      checkForUpdates: #selector(Lifecycle.menuCheckForUpdates),
+                     photos: LiteDiagnostics.isLite ? #selector(Lifecycle.menuVRChatPhotos) : nil,
                      restart: #selector(Lifecycle.menuRestart), suspend: #selector(Lifecycle.menuSuspend),
                      shutdown: #selector(Lifecycle.menuShutdown), forceQuit: #selector(Lifecycle.menuForceQuit),
                      fullscreen: #selector(Lifecycle.menuFullscreen), grab: #selector(Lifecycle.menuGrab),
