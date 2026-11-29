@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Copy VRChat camera photos to the Mac when steamac Lite's app menu asks.
+"""Copy new VRChat camera photos to the Mac and serve manual export requests.
 
 The Mac app shares one folder (Pictures > SteamAC VRChat Photos) as the virtio-fs tag
 fx.photos and passes steamac.photo_session=<uuid> on the kernel command line. The menu
@@ -19,6 +19,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -34,37 +35,62 @@ MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 COPY_PREFIX = ".steamac-copy-"
 COMPARE_CHUNK = 1 << 20
+WATCH_INTERVAL = 2
+STABILITY_TIMEOUT = 120
+ERROR_LOG_INTERVAL = 60
+MAX_PUBLISH_RACES = 4
 # Copies left by an export that was cut short (VM force quit) are removed after this long.
 STALE_COPY_SECONDS = 3600
 
 
-def steam_libraries():
+def steam_libraries(on_error):
     libraries = [STEAM]
     try:
         values = vdf_entries((STEAM / "steamapps/libraryfolders.vdf").read_text())[0]
     except FileNotFoundError:
         return libraries
     except (OSError, ValueError) as error:
-        print(f"VRChat photos: ignoring libraryfolders.vdf: {error}", file=sys.stderr)
+        on_error(error)
         return libraries
     for key, (value, *_) in values.items():
         if len(key) == 3 and key[0] == "libraryfolders" and key[2] == "path" and Path(value).is_absolute():
-            libraries.append(Path(value))
+            library = Path(value)
+            # A library mounted later is discovered with its own baseline.
+            try:
+                if library.is_dir():
+                    libraries.append(library)
+            except OSError as error:
+                on_error(error)
     return libraries
 
 
-def photo_folders():
+def log_error(error):
+    print(f"VRChat photos: {error}", file=sys.stderr)
+
+
+def photo_folders(on_error=log_error):
     """VRChat's default folder in every Steam library, then the SteamOS Pictures fallback."""
-    folders = [library / PROTON_PICTURES for library in steam_libraries()] + [STEAMOS_PICTURES]
+    folders = [library / PROTON_PICTURES for library in steam_libraries(on_error)] + [STEAMOS_PICTURES]
     share = SHARE.resolve()
     # A folder that resolves into the Mac share would copy the share into itself.
-    return [folder for folder in dict.fromkeys(path.resolve() for path in folders)
-            if folder != share and share not in folder.parents]
+    sources = {}
+    for path in folders:
+        try:
+            folder = path.resolve()
+        except (OSError, RuntimeError) as error:
+            on_error(error)
+            continue
+        if folder != share and share not in folder.parents:
+            sources[folder] = None
+    return list(sources)
+
+
+def image_name(name):
+    return not name.startswith(".") and Path(name).suffix.lower() in IMAGES
 
 
 def is_photo(path):
-    return (not path.name.startswith(".") and path.suffix.lower() in IMAGES
-            and not path.is_symlink() and path.is_file())
+    return image_name(path.name) and not path.is_symlink() and path.is_file()
 
 
 def find_photos(folders):
@@ -92,13 +118,15 @@ def output_folder(month):
     return folder
 
 
-def same_bytes(source, target):
+def same_bytes(photo, target):
     """Byte-for-byte comparison of a photo and an existing Mac file (never follows a symlink
     there). Equal size and modification time alone do not make two photos the same."""
     fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with source.open("rb") as photo, os.fdopen(fd, "rb") as existing:
-        if os.fstat(photo.fileno()).st_size != os.fstat(existing.fileno()).st_size:
+    with os.fdopen(fd, "rb") as existing:
+        info = os.fstat(existing.fileno())
+        if not stat.S_ISREG(info.st_mode) or os.fstat(photo.fileno()).st_size != info.st_size:
             return False
+        photo.seek(0)
         while True:
             chunk = photo.read(COMPARE_CHUNK)
             if chunk != existing.read(COMPARE_CHUNK):
@@ -115,40 +143,197 @@ def remove_stale_copies(folder):
             entry.unlink(missing_ok=True)
 
 
-def copy_photo(source, folder):
+def signature(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+class PhotoChanged(OSError):
+    """The photo disappeared or changed during the copy."""
+
+
+def check_photo(source, photo, expected):
+    try:
+        current = signature(source.lstat())
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise PhotoChanged(str(source)) from error
+    if current != expected or signature(os.fstat(photo.fileno())) != expected:
+        raise PhotoChanged(str(source))
+
+
+def matching_photo(source, photo, target, expected):
+    try:
+        existing = target.lstat()
+        matches = stat.S_ISREG(existing.st_mode) and same_bytes(photo, target)
+    except FileNotFoundError:
+        return False
+    if matches:
+        check_photo(source, photo, expected)
+    return matches
+
+
+def copy_photo(source, folder, expected=None):
     """Copy source into folder; False when an identical copy is already there.
 
     Another photo with the same name (one from each Steam library or Pictures fallback) is
     kept as "name (2).png". A file the user edited on the Mac is kept and the photo is copied
     again beside it.
     """
-    modified = source.stat().st_mtime_ns
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as photo:
+        info = os.fstat(photo.fileno())
+        if not stat.S_ISREG(info.st_mode) or (expected is not None and signature(info) != expected):
+            raise PhotoChanged(str(source))
+        return publish_photo(source, photo, folder, info)
+
+
+def publish_photo(source, photo, folder, info):
+    expected = signature(info)
+    publish_races = 0
     for number in count(1):
         target = folder / (source.name if number == 1 else f"{source.stem} ({number}){source.suffix}")
-        try:
-            existing = os.lstat(target)
-        except FileNotFoundError:
-            existing = None
-        if existing is not None:
-            if stat.S_ISREG(existing.st_mode) and same_bytes(source, target):
+        if os.path.lexists(target):
+            if matching_photo(source, photo, target, expected):
                 return False
             continue
         with tempfile.NamedTemporaryFile(dir=folder, prefix=COPY_PREFIX, delete=False) as output:
             temporary = Path(output.name)
             try:
-                with source.open("rb") as photo:
-                    shutil.copyfileobj(photo, output)
+                photo.seek(0)
+                shutil.copyfileobj(photo, output)
                 output.flush()
-                os.utime(output.fileno(), ns=(time.time_ns(), modified))
+                os.utime(output.fileno(), ns=(time.time_ns(), info.st_mtime_ns))
                 output.close()
+                check_photo(source, photo, expected)
                 # link() publishes the complete file and fails instead of replacing a file the
                 # user or another export created meanwhile.
-                os.link(temporary, target, follow_symlinks=False)
-            except FileExistsError:
-                continue
+                try:
+                    os.link(temporary, target, follow_symlinks=False)
+                except FileExistsError:
+                    if matching_photo(source, photo, target, expected):
+                        return False
+                    publish_races += 1
+                    if publish_races >= MAX_PUBLISH_RACES:
+                        raise
+                    continue
             finally:
                 temporary.unlink(missing_ok=True)
         return True
+
+
+class PhotoWatcher:
+    """Watch only the camera folders and their direct month directories."""
+
+    def __init__(self):
+        self.roots = set()
+        self.directories = {}
+        self.pending = {}
+        self.needs_baseline = set()
+        self.next_error_log = 0
+
+    def report_error(self, error):
+        now = time.monotonic()
+        if now >= self.next_error_log:
+            self.next_error_log = now + ERROR_LOG_INTERVAL
+            log_error(f"automatic copy: {error}")
+
+    def scan(self, path, month, baseline, now, active):
+        try:
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                return ()
+            stamp = signature(info)
+            previous_stamp, previous_names, previous_months = self.directories.get(path, (None, {}, ()))
+            months = previous_months
+            if stamp != previous_stamp:
+                # A new name or inode changes the directory stamps. Writes to existing files
+                # need only be checked for the few photos already waiting to stabilize.
+                names, months = {}, []
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        if image_name(entry.name) and entry.is_file(follow_symlinks=False):
+                            names[entry.name] = entry.inode()
+                        elif not month and MONTH.fullmatch(entry.name) and entry.is_dir(follow_symlinks=False):
+                            months.append(entry.name)
+                current = path.lstat()
+                if signature(current) != stamp:
+                    # Recheck a directory that changed while it was being listed.
+                    if baseline:
+                        self.needs_baseline.add(path)
+                    if previous_stamp is not None and signature(current)[:2] == previous_stamp[:2]:
+                        active.add(path)
+                        return previous_months
+                    return ()
+                if not baseline and path not in self.needs_baseline:
+                    for name, inode in names.items():
+                        if previous_names.get(name) != inode:
+                            self.pending[path / name] = (month, None, now + STABILITY_TIMEOUT)
+                self.directories[path] = stamp, names, months
+            self.needs_baseline.discard(path)
+            active.add(path)
+            return months
+        except (FileNotFoundError, NotADirectoryError):
+            return ()
+        except OSError as error:
+            self.report_error(error)
+            if baseline:
+                self.needs_baseline.add(path)
+            return ()
+
+    def poll(self):
+        now = time.monotonic()
+        roots = photo_folders(self.report_error)
+        active = set()
+        for root in roots:
+            baseline = root not in self.roots or root in self.needs_baseline
+            for month in self.scan(root, "", baseline, now, active):
+                self.scan(root / month, month, baseline, now, active)
+        self.roots = set(roots)
+        # Retain the last listing of a directory that vanished temporarily. Its old
+        # names remain the baseline if a library is unmounted and mounted again.
+        for path, (month, previous, deadline) in list(self.pending.items()):
+            if now >= deadline:
+                self.report_error(f"{path} did not become stable")
+                del self.pending[path]
+                continue
+            if path.parent not in active:
+                continue
+            try:
+                parent = path.parent.lstat()
+                directory_stamp = self.directories[path.parent][0]
+                if signature(parent)[:2] != directory_stamp[:2]:
+                    continue
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    del self.pending[path]
+                    continue
+                stamp = signature(info)
+                if stamp == previous and info.st_size > 0:
+                    if not SHARE.is_mount():
+                        return
+                    copy_photo(path, output_folder(month), expected=stamp)
+                    del self.pending[path]
+                else:
+                    self.pending[path] = month, stamp, deadline
+            except PhotoChanged:
+                self.pending[path] = month, None, deadline
+            except (FileNotFoundError, NotADirectoryError) as error:
+                if path.is_file():
+                    self.report_error(error)
+                del self.pending[path]
+            except OSError as error:
+                self.report_error(error)
+                del self.pending[path]
+
+
+def watch_photos(stop):
+    watcher = PhotoWatcher()
+    while not stop.is_set():
+        try:
+            if SHARE.is_mount():
+                watcher.poll()
+        except OSError as error:
+            watcher.report_error(error)
+        stop.wait(WATCH_INTERVAL)
 
 
 def export(report):
@@ -228,8 +413,11 @@ def control_files():
     return None
 
 
-def serve(request, result):
-    while True:
+def serve(request, result, stop=None):
+    stop = stop if stop is not None else threading.Event()
+    # Automatic copying must not delay the host's manual request and progress UI.
+    threading.Thread(target=watch_photos, args=(stop,), daemon=True).start()
+    while not stop.is_set():
         try:
             nonce = take_request(request) if SHARE.is_mount() else None
             if nonce is not None:
@@ -237,7 +425,7 @@ def serve(request, result):
                 continue
         except OSError as error:
             print(f"VRChat photos: {error}", file=sys.stderr)
-        time.sleep(1)
+        stop.wait(1)
 
 
 def main():

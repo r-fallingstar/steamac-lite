@@ -36,6 +36,14 @@ class PhotoExportTest(unittest.TestCase):
     def export(self):
         return m.export(lambda *state: self.reports.append(state))
 
+    def watcher(self):
+        mount = patch.object(m.Path, "is_mount", return_value=True)
+        mount.start()
+        self.addCleanup(mount.stop)
+        watcher = m.PhotoWatcher()
+        watcher.poll()
+        return watcher
+
     def mac_files(self):
         return {str(p.relative_to(m.SHARE)): p.read_bytes() for p in sorted(m.SHARE.rglob("*")) if p.is_file()}
 
@@ -184,14 +192,160 @@ class PhotoExportTest(unittest.TestCase):
         request, result = m.SHARE/".steamac-request-s", m.SHARE/".steamac-result-s"
         nonce = uuid.uuid4()
         request.write_text(str(nonce))
-        with patch.object(m.Path, "is_mount", return_value=True):
-            threading.Thread(target=m.serve, args=(request, result), daemon=True).start()
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline and not (result.exists() and " done " in result.read_text()):
-                time.sleep(0.05)
+        started, stop = threading.Event(), threading.Event()
+
+        def blocked_watcher(stop):
+            started.set()
+            stop.wait(10)
+
+        with patch.object(m.Path, "is_mount", return_value=True), patch.object(m, "watch_photos", blocked_watcher):
+            service = threading.Thread(target=m.serve, args=(request, result, stop), daemon=True)
+            service.start()
+            try:
+                self.assertTrue(started.wait(2))
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and not (result.exists() and " done " in result.read_text()):
+                    time.sleep(0.02)
+            finally:
+                stop.set()
+                service.join(2)
+        self.assertFalse(service.is_alive())
         self.assertEqual(result.read_text(), f"{nonce} done 1 1 1 0")
         self.assertFalse(request.exists())
         self.assertEqual((m.SHARE/"2026-11/a.png").read_bytes(), b"a")
+
+    def test_automatic_export_baselines_history_and_copies_new_photos_from_both_paths(self):
+        self.photo(self.proton/"2026-11/old.png", b"history")
+        self.photo(m.STEAMOS_PICTURES/"old.jpg", b"more history")
+        watcher = self.watcher()
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+
+        self.photo(self.proton/"2026-11/new.png", b"first")
+        self.photo(m.STEAMOS_PICTURES/"2026-12/new.JPG", b"second")
+        outside = self.photo(self.base/"private.png", b"private")
+        (m.STEAMOS_PICTURES/"2026-12/link.png").symlink_to(outside)
+        self.photo(m.STEAMOS_PICTURES/"2026-12/deep/skip.png", b"deep")
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {"2026-11/new.png": b"first", "2026-12/new.JPG": b"second"})
+        self.assertEqual(self.export(), (4, 2, 0))
+
+    def test_watcher_starts_its_baseline_only_after_the_share_is_mounted(self):
+        stop = threading.Event()
+        mounted = False
+        tick = 0
+
+        def advance(_interval):
+            nonlocal mounted, tick
+            tick += 1
+            if tick == 1:
+                self.photo(self.proton/"old.png", b"history")
+                mounted = True
+            elif tick == 2:
+                self.photo(self.proton/"new.png", b"photo")
+            elif tick == 4:
+                stop.set()
+
+        with patch.object(m.Path, "is_mount", side_effect=lambda: mounted), patch.object(stop, "wait", advance):
+            m.watch_photos(stop)
+        self.assertEqual(self.mac_files(), {"new.png": b"photo"})
+
+    def test_idle_polls_do_not_list_unchanged_photo_directories(self):
+        self.photo(self.proton/"2026-11/old.png", b"history")
+        watcher = self.watcher()
+        with patch.object(m.os, "scandir", wraps=m.os.scandir) as scandir:
+            watcher.poll()
+            watcher.poll()
+            scandir.assert_not_called()
+            self.photo(self.proton/"2026-11/new.png", b"new")
+            watcher.poll()
+            scandir.assert_called_once_with(self.proton/"2026-11")
+
+    def test_late_mounted_library_gets_a_baseline_without_copying_its_history(self):
+        library = self.base/"SD"
+        config = m.STEAM/"steamapps/libraryfolders.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text(f'"libraryfolders" {{ "1" {{ "path" "{library}" }} }}')
+        watcher = self.watcher()
+        self.photo(library/m.PROTON_PICTURES/"2026-11/old.png", b"history")
+        watcher.poll()
+        self.photo(library/m.PROTON_PICTURES/"2026-11/new.png", b"new")
+        watcher.poll()
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {"2026-11/new.png": b"new"})
+
+    def test_continued_writes_reset_stability_and_empty_files_wait(self):
+        watcher = self.watcher()
+        source = self.photo(self.proton/"new.png", b"")
+        watcher.poll()
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        source.write_bytes(b"partial")
+        watcher.poll()
+        source.write_bytes(b"finished photo")
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {"new.png": b"finished photo"})
+
+    def test_photo_changed_during_copy_is_not_published(self):
+        watcher = self.watcher()
+        source = self.photo(self.proton/"new.png", b"partial")
+        watcher.poll()
+        copyfileobj = m.shutil.copyfileobj
+
+        def copy_then_change(photo, output):
+            copyfileobj(photo, output)
+            source.write_bytes(b"finished photo")
+
+        with patch.object(m.shutil, "copyfileobj", side_effect=copy_then_change):
+            watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        watcher.poll()
+        self.assertEqual(self.mac_files(), {"new.png": b"finished photo"})
+
+    def test_failed_automatic_copy_is_attempted_once_and_manual_export_can_retry(self):
+        watcher = self.watcher()
+        self.photo(self.proton/"new.png", b"first")
+        self.photo(self.proton/"other.png", b"second")
+        watcher.poll()
+        with patch.object(m, "copy_photo", side_effect=OSError("disk full")) as copy, patch.object(m, "log_error") as log:
+            for _ in range(5):
+                watcher.poll()
+            self.assertEqual(copy.call_count, 2)
+            log.assert_called_once()
+        self.assertEqual(self.export(), (2, 2, 0))
+
+    def test_unstable_candidate_expires_without_copying(self):
+        watcher = self.watcher()
+        with patch.object(m.time, "monotonic", return_value=100):
+            self.photo(self.proton/"new.png", b"")
+            watcher.poll()
+        with patch.object(m.time, "monotonic", return_value=100 + m.STABILITY_TIMEOUT):
+            watcher.poll()
+            self.photo(self.proton/"new.png", b"finished late")
+            watcher.poll()
+            watcher.poll()
+        self.assertEqual(self.mac_files(), {})
+        self.assertEqual(watcher.pending, {})
+
+    def test_concurrent_identical_copy_does_not_create_a_suffix(self):
+        watcher = self.watcher()
+        self.photo(self.proton/"new.png", b"photo")
+        watcher.poll()
+        link = m.os.link
+
+        def other_export_wins(source, target, **kwargs):
+            link(source, target, **kwargs)
+            link(source, target, **kwargs)
+
+        with patch.object(m.os, "link", side_effect=other_export_wins):
+            watcher.poll()
+        self.assertEqual(self.mac_files(), {"new.png": b"photo"})
 
 
 if __name__ == "__main__":
