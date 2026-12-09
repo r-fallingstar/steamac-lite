@@ -161,7 +161,7 @@ install -m755 guest/layer/usr/lib/steamac/vrchat-setup "$LAYER/usr/lib/steamac/v
 cp -a fex-eac/runtime "$LAYER/usr/lib/steamac/fex-eac-runtime"
 mkdir -p "$APP/Contents/Resources/licenses/FEX-EAC"
 cp -a fex-eac/runtime/licenses/. "$APP/Contents/Resources/licenses/FEX-EAC/"
-for unit in steamac-vrchat-setup.service steam.service.d/70-steamac-vrchat-setup.conf; do
+for unit in steamac-vrchat-setup.service steamac-fex-watch.service steam.service.d/70-steamac-vrchat-setup.conf; do
     mkdir -p "$LAYER/usr/lib/systemd/user/$(dirname "$unit")"
     install -m644 "guest/layer/usr/lib/systemd/user/$unit" "$LAYER/usr/lib/systemd/user/$unit"
 done

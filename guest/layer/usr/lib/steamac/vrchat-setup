@@ -250,6 +250,62 @@ def install_fex(target):
             raise
 
 
+def fex_signature(target, names):
+    """Cheap change detector: Steam replaces files, so inode, size or mtime moves."""
+    result = []
+    for name in sorted(names):
+        try:
+            info = (target/name).stat()
+            result.append((name, info.st_ino, info.st_size, info.st_mtime_ns))
+        except FileNotFoundError:
+            result.append((name, None))
+    return tuple(result)
+
+
+def fex_current(target, hashes):
+    return all((target/name).is_file() and hashlib.sha256((target/name).read_bytes()).hexdigest() == digest
+               for name, digest in hashes.items())
+
+
+def watch_fex(interval=5, rounds=None, sleep=time.sleep):
+    """While Steam runs, put the bundled FEX back right after a Valve tool update.
+
+    Steam updates FEX-Emu (3127680) on its own schedule, often just after sign-in.
+    Its build lacks the EAC changes, so the next VRChat launch would fail with
+    EasyAntiCheat error #1 until --maintain ran at the following Steam start.
+    Files are only replaced while no FEX, Wine or Proton process runs, and only
+    for accounts whose VRChat setup installed the bundled FEX.
+    """
+    hashes = validate_payload()[0]["files"]
+    verified = None
+    count = 0
+    while rounds is None or count < rounds:
+        count += 1
+        try:
+            target = tool("3127680") if load(STATE/"complete.json") else None
+            # tool() is None while Steam is still downloading or staging an update.
+            if target:
+                signature = fex_signature(target, hashes)
+                if signature != verified and not busy():
+                    if fex_current(target, hashes):
+                        verified = signature
+                    else:
+                        with (STATE/"setup.lock").open("w") as lock:
+                            try:
+                                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            except BlockingIOError:
+                                pass  # the setup window is applying settings itself
+                            else:
+                                install_fex(target)
+                                verified = fex_signature(target, hashes)
+                                print("vrchat-setup: restored the EAC-capable FEX after a Valve update",
+                                      file=sys.stderr, flush=True)
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
+            # A game started meanwhile, or files are mid-update: try again later.
+            print("vrchat-setup: FEX check deferred: " + str(error), file=sys.stderr, flush=True)
+        sleep(interval)
+
+
 def configure(local, replace=False):
     if steam_running() or busy():
         raise RuntimeError("game-running")
@@ -452,11 +508,15 @@ def main():
     parser.add_argument("--configure", action="store_true", help="offline configuration; Steam must be stopped")
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--maintain", action="store_true", help="restore the bundled FEX after a Valve tool update, before Steam starts")
+    parser.add_argument("--watch-fex", action="store_true", help="while Steam runs, restore the bundled FEX after a Valve tool update")
     args = parser.parse_args()
     if not args.configure and not enabled():
         return
     STATE.mkdir(parents=True, exist_ok=True)
     STATE.chmod(0o700)
+    if args.watch_fex:
+        watch_fex()  # takes the setup lock only while it replaces files
+        return
     with (STATE/"setup.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

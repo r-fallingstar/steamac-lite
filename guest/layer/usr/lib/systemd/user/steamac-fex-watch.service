@@ -1,0 +1,12 @@
+[Unit]
+Description=SteamAC Lite: keep the EAC-capable FEX after Valve tool updates
+After=steam.service
+PartOf=steam.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/steamac/vrchat-setup --watch-fex
+Restart=on-failure
+RestartSec=30
+Nice=10
+IOSchedulingClass=idle

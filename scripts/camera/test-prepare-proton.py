@@ -2311,5 +2311,127 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual((self.target / "version").read_bytes(), b"experimental-known-x86_64\n")
         self.assert_source_unchanged()
 
+class FexWatchTest(unittest.TestCase):
+    """Steam can replace the EAC-capable FEX while it runs; the watcher puts it back."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        base = Path(temporary.name)
+        self.state, self.fex = base / "state", base / "FEX"
+        self.state.mkdir()
+        (self.fex / "usr/bin").mkdir(parents=True)
+        self.bundled = b"steamac EAC FEX"
+        self.valve = b"Valve FEX update"
+        (self.fex / "usr/bin/FEX").write_bytes(self.bundled)
+        (self.state / "complete.json").write_text('{"version": 1}')
+        self.busy = False
+        self.available = True
+        self.installs = []
+        self.hashes = []
+
+        def install(target):
+            if self.busy:
+                raise RuntimeError("game-running")
+            self.installs.append(target)
+            path = target / "usr/bin/FEX"
+            path.unlink()
+            path.write_bytes(self.bundled)
+
+        current = setup.fex_current
+        def counted(target, hashes):
+            self.hashes.append(target)
+            return current(target, hashes)
+
+        digest = m.hashlib.sha256(self.bundled).hexdigest()
+        for name, replacement in {
+            "STATE": self.state,
+            "tool": lambda appid: self.fex if appid == "3127680" and self.available else None,
+            "busy": lambda: self.busy,
+            "install_fex": install,
+            "validate_payload": lambda: ({"files": {"usr/bin/FEX": digest}}, None),
+            "fex_current": counted,
+        }.items():
+            context = patch.object(setup, name, replacement)
+            context.start()
+            self.addCleanup(context.stop)
+
+    def valve_update(self):
+        path = self.fex / "usr/bin/FEX"
+        path.unlink()  # Steam writes a new file
+        path.write_bytes(self.valve)
+
+    def run_watch(self, rounds=1, between=None):
+        def sleep(_):
+            if between:
+                between.pop(0)()
+        setup.watch_fex(rounds=rounds, sleep=sleep)
+
+    def test_restores_after_valve_update(self):
+        self.valve_update()
+        self.run_watch()
+        self.assertEqual(self.installs, [self.fex])
+        self.assertEqual((self.fex / "usr/bin/FEX").read_bytes(), self.bundled)
+
+    def test_unchanged_files_are_hashed_once(self):
+        self.run_watch(rounds=5)
+        self.assertEqual(len(self.hashes), 1)
+        self.assertEqual(self.installs, [])
+
+    def test_update_during_session_is_noticed(self):
+        self.run_watch(rounds=3, between=[self.valve_update, lambda: None])
+        self.assertEqual(self.installs, [self.fex])
+        self.assertEqual((self.fex / "usr/bin/FEX").read_bytes(), self.bundled)
+
+    def test_waits_for_running_games(self):
+        self.valve_update()
+        self.busy = True
+        def stop_game():
+            self.busy = False
+        self.run_watch(rounds=3, between=[lambda: None, stop_game])
+        self.assertEqual(self.installs, [self.fex])
+        # No hashing of the large files while a game runs.
+        self.assertEqual(len(self.hashes), 1)
+
+    def test_game_starting_during_restore_is_retried(self):
+        self.valve_update()
+        # Idle at the check, but a game starts before install_fex's own check.
+        with patch.object(setup, "install_fex", side_effect=[RuntimeError("game-running"), None]) as install:
+            self.run_watch(rounds=2)
+        self.assertEqual(install.call_count, 2)
+
+    def test_waits_while_steam_updates_the_tool(self):
+        self.valve_update()
+        self.available = False
+        self.run_watch(rounds=2)
+        self.assertEqual(self.installs, [])
+        self.available = True
+        self.run_watch()
+        self.assertEqual(self.installs, [self.fex])
+
+    def test_only_after_vrchat_setup(self):
+        (self.state / "complete.json").unlink()
+        self.valve_update()
+        self.run_watch(rounds=2)
+        self.assertEqual(self.installs, [])
+        self.assertEqual((self.fex / "usr/bin/FEX").read_bytes(), self.valve)
+
+    def test_yields_to_the_setup_window(self):
+        self.valve_update()
+        with (self.state / "setup.lock").open("w") as lock:
+            m.fcntl.flock(lock, m.fcntl.LOCK_EX)
+            self.run_watch()
+        self.assertEqual(self.installs, [])
+        self.run_watch()
+        self.assertEqual(self.installs, [self.fex])
+
+    def test_maintain_unit_and_watch_unit_are_wired(self):
+        dropin = ROOT / "guest/layer/usr/lib/systemd/user/steam.service.d/70-steamac-vrchat-setup.conf"
+        self.assertIn("steamac-fex-watch.service", dropin.read_text())
+        unit = (ROOT / "guest/layer/usr/lib/systemd/user/steamac-fex-watch.service").read_text()
+        self.assertIn("ExecStart=/usr/lib/steamac/vrchat-setup --watch-fex", unit)
+        self.assertIn("PartOf=steam.service", unit)
+        self.assertIn("steamac-fex-watch.service", (ROOT / "scripts/lite/build-app.sh").read_text())
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,14 @@ launch failed with EasyAntiCheat "Unexpected error (#1)" until Steam was
 restarted and `vrchat-setup --maintain` restored it. This is independent of
 the Proton base change.
 
+The same happened on a fresh clone with the published Lite.14 (Steam updated
+FEX within a minute of signing in). `steamac-fex-watch.service` now runs
+`vrchat-setup --watch-fex` alongside Steam: when the FEX tool's files change and
+no FEX, Wine or Proton process runs, it reinstalls the bundled FEX with the
+same checks as `--maintain`. On a clone of the normal disk, Steam replaced FEX
+at sign-in and the watcher restored it within about a minute; the owner then
+started VRChat without restarting and EasyAntiCheat started normally.
+
 ## November 13: packaged standard v1.9.8-lite.5 owner test
 
 The owner accepted the same playback checks in the packaged standard app built
