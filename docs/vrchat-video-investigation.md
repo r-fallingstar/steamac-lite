@@ -1,5 +1,35 @@
 # VRChat video investigation (issue #1)
 
+## December 9: new installs stayed on stock Proton
+
+Recurring reports of black VRChat video players traced to the private
+`steamac_camera` tool never being created on new installs. It required Steam's
+Proton Experimental to match the pinned 20261105c files; Steam had moved to
+20261123b, so preparation stopped with `unknown stock Proton checksum` and
+VRChat ran on stock Proton, whose `ubuntu12_64/libavcodec.so.58` refuses H.264.
+Installs that already had a schema-4 private tool were unaffected.
+
+The payloads now target 20261123b (Wine `4c5e47d4`), and that unmodified build
+is downloaded from the `proton-base-20261123b` release when Steam's copy is a
+different build (see [video-build.md](video-build.md#supported-proton-base)).
+
+Owner test on the M1 / 8 GB Mac with a lite.13 app whose layer carried this
+change, on an APFS clone of the normal disk: the old private tool was hidden,
+VRChat's mapping reset to `proton_experimental` and Steam's Proton
+`version` changed to a different build. The guest downloaded the archive from
+the public release (about 40 s), verified and extracted it; the next Steam
+start created a schema-4 private tool from it, selected it for VRChat and
+deleted the download. VRChat's prefix recorded the new tool. In Tokyo Sky
+Home's YamaPlayer, Unity playback of a YouTube video and AVPro playback of
+`https://vrc.gate.vrtv.jp/live?p=g&u=d` (`MF-MediaEngine-Hardware
+1280x720@30`) showed video with audio, and the camera worked.
+
+Separate observation: during that session Steam updated Valve's FEX tool and
+VRChat. The update replaced the bundled EAC-capable FEX, so the next VRChat
+launch failed with EasyAntiCheat "Unexpected error (#1)" until Steam was
+restarted and `vrchat-setup --maintain` restored it. This is independent of
+the Proton base change.
+
 ## November 13: packaged standard v1.9.8-lite.5 owner test
 
 The owner accepted the same playback checks in the packaged standard app built
