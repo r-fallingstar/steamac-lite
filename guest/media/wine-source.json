@@ -1,14 +1,14 @@
 {
   "schema": 1,
   "repository": "https://github.com/ValveSoftware/wine",
-  "commit": "e8ca5806eec488f5916e83d655ffc5349b6b1702",
-  "archive_sha256": "e05dcfb965b294e5c69e0a643a0595e12b74c7878e78827485a21aed1c784a16",
+  "commit": "4c5e47d409a8012da3c678f09650acef4a7a27a1",
+  "archive_sha256": "8555b5ee842f32b1489b6d5c0c10d122a3963070c77f3caf8c08539fa5aa482c",
   "builder_image": "steamac-media-builder:trixie",
-  "builder_image_id": "sha256:264e04d85f8f87e3cf79b85da9686db745df5841f8f4830ba97b6aea6f329eb1",
-  "source_version_sha256": "503c72483de03a9c63dda987ba1374002bfca48fb24858d5793db0c05f3342f8",
+  "builder_image_id": "sha256:d21a5ddb9cd8e6edd41e48087a7d5f9e191d029b584537673ae99048f52b84b3",
+  "source_version_sha256": "4e659ac0b6659b5696ab12c1dea8cf2c32704fbe57bffe90c66ff04524fcff7f",
   "stock_files": {
-    "files/lib/wine/x86_64-windows/mfmediaengine.dll": "1f8e05f056e2806f2e4a655807053f4942f7e30c4b3d4fe07f69f675cab8a1f9",
-    "files/lib/wine/x86_64-windows/winegstreamer.dll": "1be7478fc97efedd79f17ecc3a7dbb5b3b4578f3e655a6d9f56810c72e329c88"
+    "files/lib/wine/x86_64-windows/mfmediaengine.dll": "87558f3b7d350a2a3ac978a91407cdaa10869437f538c7216730bb711f72dbe2",
+    "files/lib/wine/x86_64-windows/winegstreamer.dll": "a56a6414baf89b67e7f1a34f882deb462381692e93855e20911718d45b8dbc4f"
   },
   "patches": {
     "guest/media/patches/0001-mediaengine-playback-and-frame-transfer.patch": "c24b4efa83b3c18fdf399effecc941ef768206a296b288bdfd0cefc6cc506489",
@@ -20,8 +20,8 @@
       "patched_sha256": "552ef5d9984b34b2a3f8106e4b4ac88299c233bdbe22aaca84ec8e23c5308760"
     },
     "dlls/winegstreamer/video_decoder.c": {
-      "stock_sha256": "20ee3ad5f4a41df480aa1ecb18e17e808a216e4f419152d78e26e94bc148243d",
-      "patched_sha256": "516ac6fc1cd726ecfe21c2a03237a70ea98bbfe76afbf03a75246ca25a7f6a03"
+      "stock_sha256": "73718eb3e5bc49246d31abff43772f6c2299e3cda0ad55bc72e72eddc0326bdd",
+      "patched_sha256": "e5e4dfe1c428fb459c61819267742aa58a7212618a6aeaace112c2e3ff9d4eb5"
     }
   },
   "basis": "MediaEngine autoplay, media-type attributes/selection and frame bridges adapted from GE-Proton commit 88af667340f311b380357da1f46bb25e1ec30938; local frame bounds/layout validation and NV12 allocator fallback."

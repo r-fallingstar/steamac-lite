@@ -60,3 +60,46 @@ VRChat playback. Before release, test the packaged app on a clone of an existing
 installation, with normal launch options and diagnostic logging disabled. Check
 AVPro and Unity video/audio, normal audio speed, Stop, and playlist switching.
 Keep the original SteamOS disk unchanged during that test.
+
+## Supported Proton base
+
+The camera, codec, launcher and media payloads all fit one exact Proton
+Experimental build: currently `experimental-11.0-20261123b` (Wine
+`4c5e47d4`). Steam updates its Proton Experimental independently, and the
+WineGStreamer PE/Unix interface changes between builds, so the payloads cannot
+be applied to whatever Steam has installed.
+
+`guest/camera/proton-base.json` pins that build's unmodified files as a
+release archive. `steamac-proton-base.service` (a user service) downloads it
+only when no current private tool exists and Steam's Proton Experimental is a
+different build. The download resumes, must match the pinned size and SHA-256,
+and is extracted without absolute or escaping links. At the next Steam start,
+`prepare-proton.py --auto` builds the private tool from it, selects it for
+VRChat, and deletes the download. VRChat setup waits for this instead of
+finishing with plain Proton Experimental.
+
+A complete (schema 4) private tool from an earlier base is kept: its Wine and
+payloads were verified together. An incomplete snapshot from an earlier base is
+rebuilt on the new base once it is available.
+
+To move to a newer Proton build:
+
+1. Read the new build from a stopped disk: `version`, `qcap.dll`, `qcap.so`,
+   `proton`, both media modules, and the depot manifest
+   (`depotcache/1493711_<manifest>.manifest`). The DXMT setting replaces three
+   DXVK files in place; take Proton's originals from
+   `~/.local/share/steamac/gfx-path/orig/`.
+2. Find the Wine revision with
+   `gh api repos/ValveSoftware/Proton/contents/wine?ref=<tag> -q .sha`, check
+   that the three patches still apply with `-F0`, and update
+   `guest/media/wine-source.json`, `guest/camera/proton-camera.json` and
+   `guest/camera/video-launcher.json`.
+3. Rebuild with `bash guest/video/build-codecs.sh` (only if the codecs change),
+   `bash guest/media/build-runtime.sh` and `bash guest/camera/build-qcap.sh`.
+4. `python3 scripts/lite/build-proton-base.py <proton-dir> <depot.manifest>
+   <manifest-id> <out.tar.xz>` refuses any file that differs from Valve's depot,
+   then writes a deterministic archive. Record its output in
+   `guest/camera/proton-base.json` and upload the archive to the release named
+   in `urls`.
+5. Run `python3 scripts/camera/test-prepare-proton.py`, then test camera, AVPro
+   and Unity playback on a disk clone whose private tool was removed.

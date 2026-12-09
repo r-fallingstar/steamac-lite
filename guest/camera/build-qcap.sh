@@ -28,10 +28,11 @@ docker run --rm --network=none -v "$work:/input" -w /input steamac-camera-builde
         touch wine-source/.steamac-preview-patched
     fi
     cd wine-source
-    python3 dlls/winevulkan/make_vulkan
+    python3 dlls/winevulkan/make_vulkan -x /input/wine-source/dlls/winevulkan/vk.xml -X /input/wine-source/dlls/winevulkan/video.xml
     ./tools/make_requests
     ./tools/make_specfiles
-    ./tools/make_makefiles
+    # The preview patch changes existing files only; the Makefile.in inventories stay valid
+    # (tools/make_makefiles needs a git checkout).
     autoreconf -f
     mkdir -p ../wine-build
     cd ../wine-build

@@ -24,6 +24,10 @@ DIRECTORY = "steamac-camera"
 RECEIPT = ".steamac-camera.json"
 BACKUP = ".steamac-camera-backup"
 CLEANUP = ".steamac-camera-cleanup.json"
+BASE_PIN = "proton-base.json"
+BASE_RECEIPT = "base.json"
+BASE_LOCK = ".lock"
+BASE_STATUS = "status.json"
 MAPPING = ("InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", "438100")
 PE = "files/lib/wine/x86_64-windows/qcap.dll"
 UNIX = "files/lib/wine/x86_64-unix/qcap.so"
@@ -530,34 +534,49 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
             video = read_video(bundle)
             policy = read_launcher_policy(bundle) if video else None
             media = read_media(bundle)
+            try:
+                bundle_pins = read_pins(bundle)
+            except (OSError, ValueError, KeyError, TypeError):
+                bundle_pins = None  # owned upgrades need no camera payload
+            # A snapshot of an earlier Proton base keeps its own Wine; this
+            # bundle's PE modules only fit the base they were built for.
+            rebase = bool(owned and bundle_pins and owned["pins"] != bundle_pins)
+            if rebase and (owned["schema"] >= 4 or stock is None):
+                # Complete earlier snapshots keep working. Incomplete ones are
+                # rebuilt once a verified base for this bundle is available.
+                report("keeping the private Proton built for an earlier base")
+                return NAME
+            base = None if rebase else owned
             # Omitted options retain the snapshot's existing features. Match the
             # complete desired schema, including newly requested media ownership.
-            expected_schema = max(owned["schema"] if owned else 1,
+            expected_schema = max(base["schema"] if base else 1,
                                   4 if media else 3 if video else 1)
-            if (owned and owned["schema"] == expected_schema
-                    and (video is None or (owned["video"] == video
-                                           and owned["launcher"]["policy"] == policy))
-                    and (media is None or owned["media"] == media)):
+            if (base and base["schema"] == expected_schema
+                    and (video is None or (base["video"] == video
+                                           and base["launcher"]["policy"] == policy))
+                    and (media is None or base["media"] == media)):
                 return NAME
-            if owned:
+            if base:
                 upgrade_guard()
-                source, pins = target, owned["pins"]
+                source, pins = target, base["pins"]
             elif stock is None:
                 raise ValueError("fully installed stock Proton not found")
             else:
-                source, pins = stock, read_pins(bundle)
+                if rebase:
+                    upgrade_guard()
+                source, pins = stock, bundle_pins or read_pins(bundle)
                 verify_stock(source, pins)
             check_links(source)
             if media:
-                if not video and not (owned and owned["schema"] >= 3):
+                if not video and not (base and base["schema"] >= 3):
                     raise ValueError("media upgrade requires codecs and a private launcher policy")
-                verify_media_source(source, media, pins, owned)
+                verify_media_source(source, media, pins, base)
             patched_launcher = None
             if video:
                 launcher_input = contained(source, "proton").read_bytes()
                 original_launcher = launcher_input
-                if owned and owned["schema"] >= 3:
-                    original_launcher = original_video_launcher(original_launcher, owned["launcher"])
+                if base and base["schema"] >= 3:
+                    original_launcher = original_video_launcher(original_launcher, base["launcher"])
                 patched_launcher = patch_video_launcher(original_launcher, policy)
             with tempfile.TemporaryDirectory(prefix=".steamac-camera-stage-", dir=tools) as temporary:
                 stage = Path(temporary) / "tool"
@@ -570,9 +589,9 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
                 clone_budget(source, stage, extra)
                 clone(source, stage)
                 check_links(stage, source)
-                if owned:
-                    verify_owned(stage, owned)
-                    verify_owned(source, owned)
+                if base:
+                    verify_owned(stage, base)
+                    verify_owned(source, base)
                 else:
                     verify_stock(stage, pins)
                     # Check source again after cloning; don't publish a concurrent update.
@@ -583,8 +602,8 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
                     replace_payload(stage, PE, contained(bundle, "proton/qcap.dll"), pins["patched_pe_sha256"])
                     vdf["atomic_write"](stage / "compatibilitytool.vdf", DESCRIPTOR)
                 if media:
-                    verify_media_source(stage, media, pins, owned)
-                    verify_media_source(source, media, pins, owned)
+                    verify_media_source(stage, media, pins, base)
+                    verify_media_source(source, media, pins, base)
                     for relative, hashes in media["files"].items():
                         replace_payload(stage, relative,
                                         contained(bundle, "proton-media/" + Path(relative).name),
@@ -594,7 +613,7 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
                         replace_payload(stage, relative,
                                         contained(bundle, "proton-video/" + Path(relative).name), checksum)
                 files = {relative: digest(contained(stage, relative)) for relative in CORE}
-                if owned and any(files[key] != owned["files"][key] for key in CORE):
+                if base and any(files[key] != base["files"][key] for key in CORE):
                     raise ValueError("camera core changed during upgrade")
                 if video:
                     # Replace only the staged entry; preserve mode and never write
@@ -611,21 +630,24 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
                 if video:
                     receipt.update(video=video,
                                    launcher={"policy": policy, "patched_sha256": files["proton"]})
-                elif owned and owned["schema"] >= 3:
-                    receipt.update(video=owned["video"], launcher=owned["launcher"])
+                elif base and base["schema"] >= 3:
+                    receipt.update(video=base["video"], launcher=base["launcher"])
                 if expected_schema >= 2:
                     files.update(receipt["video"]["files"])
                 if expected_schema >= 4:
-                    receipt["media"] = media if media else owned["media"]
+                    receipt["media"] = media if media else base["media"]
                     files.update({key: hashes["patched_sha256"]
                                   for key, hashes in receipt["media"]["files"].items()})
                 vdf["atomic_write"](stage / RECEIPT, json.dumps(receipt, sort_keys=True) + "\n")
                 verify_owned(stage, receipt)
                 check_links(stage, source)
                 if owned:
-                    verify_owned(source, owned)
+                    if base:
+                        verify_owned(source, base)
+                    else:
+                        verify_stock(source, pins)  # rebuilding an earlier base's snapshot
                     if media:
-                        verify_media_source(source, media, pins, owned)
+                        verify_media_source(source, media, pins, base)
                     upgrade_guard()
                     if present(backup):
                         raise ValueError("private backup appeared during preparation")
@@ -646,7 +668,7 @@ def prepare(steam, stock, *, bundle=HERE, vdf=None, clone=clone_reflink,
                                    previous=owned, published=receipt)
                 else:
                     if media:
-                        verify_media_source(source, media, pins, owned)
+                        verify_media_source(source, media, pins, base)
                     if is_busy():
                         raise ValueError("Steam/FEX/Wine started during preparation")
                     if present(target) or present(backup):
@@ -689,12 +711,274 @@ def installed_stock(steam, vdf):
     return None
 
 
+def base_root():
+    """Downloaded bases live in the home filesystem, next to Steam, never in Steam's tree."""
+    default = Path.home() / ".local/share/steamac/proton-base"
+    return Path(os.environ.get("STEAMAC_PROTON_BASE", str(default)))
+
+
+def read_base_pin(bundle=HERE, pins=None):
+    """The unmodified Proton build this bundle's payloads were made for."""
+    path = contained(Path(bundle), BASE_PIN)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Proton base pin must be a regular file")
+    pin = json.loads(path.read_text())
+    if (not isinstance(pin, dict) or set(pin) != {
+            "schema", "version", "version_sha256", "depot", "depot_manifest",
+            "archive_sha256", "archive_size", "extracted_size", "urls"}
+            or type(pin["schema"]) is not int or pin["schema"] != 1
+            or not isinstance(pin["version"], str) or not re.fullmatch(r"[0-9A-Za-z._-]{1,80}", pin["version"])
+            or any(not isinstance(pin[key], str) or not re.fullmatch(r"[0-9a-f]{64}", pin[key])
+                   for key in ("version_sha256", "archive_sha256"))
+            or any(type(pin[key]) is not int or not 0 < pin[key] <= RUNTIME_LIMIT
+                   for key in ("archive_size", "extracted_size"))
+            or not isinstance(pin["urls"], list) or not pin["urls"]
+            or any(not isinstance(url, str) or not url.startswith("https://") for url in pin["urls"])):
+        raise ValueError("invalid Proton base pin")
+    pins = read_pins(bundle) if pins is None else pins
+    if pin["version_sha256"] != pins["stock_version_sha256"]:
+        raise ValueError("Proton base pin does not match the camera pins")
+    return pin
+
+
+def base_path(pin, root=None):
+    return (base_root() if root is None else Path(root)) / pin["archive_sha256"][:16] / "proton"
+
+
+def ready_base(bundle=HERE, root=None):
+    """A fully extracted, verified base for this bundle, or None."""
+    try:
+        pins = read_pins(bundle)
+        pin = read_base_pin(bundle, pins)
+        path = base_path(pin, root)
+        receipt = path.parent / BASE_RECEIPT
+        if (path.is_symlink() or not path.is_dir() or receipt.is_symlink()
+                or json.loads(receipt.read_text()) != {"archive_sha256": pin["archive_sha256"]}):
+            return None
+        verify_stock(path, pins)
+        return path
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def installed_matches(steam, vdf, pins):
+    stock = installed_stock(steam, vdf)
+    if stock is None:
+        return None
+    try:
+        verify_stock(stock, pins)
+        return stock
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def select_stock(steam, vdf=None, bundle=HERE, root=None):
+    """Steam's Proton when it is exactly the supported build, else the verified download."""
+    vdf = helpers() if vdf is None else vdf
+    try:
+        pins = read_pins(bundle)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None  # without the camera payload only owned snapshots can be upgraded
+    return installed_matches(steam, vdf, pins) or ready_base(bundle, root)
+
+
+def current_tool(steam, bundle=HERE):
+    """True when the published private tool needs nothing from a new base."""
+    try:
+        receipt = snapshot_receipt(Path(steam) / "compatibilitytools.d" / DIRECTORY)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return False
+    try:
+        pins = read_pins(bundle)
+    except (OSError, ValueError, KeyError, TypeError):
+        return True  # without a camera payload no base can improve the snapshot
+    # Complete snapshots of an earlier base are kept (see prepare).
+    return receipt["pins"] == pins or receipt["schema"] >= 4
+
+
+def base_needed(steam, vdf=None, bundle=HERE):
+    vdf = helpers() if vdf is None else vdf
+    return not current_tool(steam, bundle) and installed_matches(steam, vdf, read_pins(bundle)) is None
+
+
+def remove_bases(root=None, keep=()):
+    """Delete downloaded bases and partial downloads except the names in `keep`; never follow links."""
+    root = base_root() if root is None else Path(root)
+    if root.is_symlink() or not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if entry.name in (BASE_LOCK, BASE_STATUS, *keep):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+def write_status(root, **status):
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        temporary = root / (BASE_STATUS + ".tmp")
+        temporary.write_text(json.dumps(status, sort_keys=True) + "\n")
+        os.replace(temporary, root / BASE_STATUS)
+    except OSError:
+        pass
+
+
+def base_status(steam, vdf=None, bundle=HERE, root=None):
+    """For the setup window: ready, not-needed, downloading, error or waiting."""
+    root = base_root() if root is None else Path(root)
+    try:
+        read_base_pin(bundle)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "unavailable"}  # nothing to download for this bundle
+    try:
+        if not base_needed(steam, vdf, bundle):
+            return {"state": "not-needed"}
+        if ready_base(bundle, root):
+            return {"state": "ready"}
+        status = json.loads((root / BASE_STATUS).read_text())
+        return status if isinstance(status, dict) and status.get("state") in ("downloading", "error") \
+            else {"state": "waiting"}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "waiting"}
+
+
+def extract_base(archive, destination, limit):
+    """Extract only regular files, directories and relative symlinks under proton/."""
+    import tarfile
+    total = 0
+    with tarfile.open(archive, "r:xz") as source:
+        for member in source:
+            parts = Path(member.name).parts
+            if (not parts or parts[0] != "proton" or member.name.startswith("/")
+                    or any(part in ("..", "") for part in parts)):
+                raise ValueError("unsafe Proton base member: " + member.name)
+            path = destination.joinpath(*parts)
+            if member.isdir():
+                path.mkdir(mode=0o755, parents=True, exist_ok=True)
+            elif member.isfile():
+                total += member.size
+                if total > limit:
+                    raise ValueError("Proton base is larger than pinned")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with source.extractfile(member) as stream, path.open("xb") as output:
+                    shutil.copyfileobj(stream, output, 1024 * 1024)
+                path.chmod(0o755 if member.mode & 0o111 else 0o644)
+            elif member.issym():
+                if Path(member.linkname).is_absolute():
+                    raise ValueError("absolute symlink in Proton base: " + member.name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(member.linkname, path)
+            else:
+                raise ValueError("unsupported Proton base member: " + member.name)
+    return destination / "proton"
+
+
+def download(url, path, pin, root, opener):
+    """Resume into `path`; the caller verifies the complete file's checksum."""
+    import urllib.request
+    done = path.stat().st_size if path.exists() else 0
+    if done > pin["archive_size"]:
+        path.unlink()
+        done = 0
+    if done == pin["archive_size"]:
+        return
+    request = urllib.request.Request(url, headers={"User-Agent": "steamac-lite"})
+    if done:
+        request.add_header("Range", "bytes=%d-" % done)
+    with opener(request, timeout=60) as response:
+        if done and getattr(response, "status", 200) != 206:
+            done = 0  # the server ignored the range; start over
+        with path.open("ab" if done else "wb") as output:
+            last = 0
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                done += len(chunk)
+                if done > pin["archive_size"]:
+                    raise ValueError("Proton base download is larger than pinned")
+                output.write(chunk)
+                if done - last >= 8 * 1024 * 1024:
+                    last = done
+                    write_status(root, state="downloading", done=done, total=pin["archive_size"])
+
+
+def fetch_base(steam, *, bundle=HERE, vdf=None, root=None, opener=None, report=log):
+    """Download, verify and extract the pinned base when the private tool needs one.
+
+    Returns the base path, or None when no base is needed. Raises on failure; the
+    status file tells the setup window what is happening.
+    """
+    import urllib.request
+    opener = urllib.request.urlopen if opener is None else opener
+    root = base_root() if root is None else Path(root)
+    pin = read_base_pin(bundle)
+    if not base_needed(steam, vdf, bundle):
+        remove_bases(root)
+        return None
+    if root.is_symlink():
+        raise ValueError("Proton base directory is a symlink")
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / BASE_LOCK).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        ready = ready_base(bundle, root)
+        if ready:
+            return ready
+        part = root / (pin["archive_sha256"][:16] + ".tar.xz.part")
+        # Stale bases of other bundles and broken extractions; resume this download.
+        remove_bases(root, keep=(part.name,))
+        done = part.stat().st_size if part.is_file() and not part.is_symlink() else 0
+        needed = pin["archive_size"] - done + pin["extracted_size"] + 512 * 1024**2
+        if shutil.disk_usage(root).free < needed:
+            raise ValueError("not enough space for the Proton base")
+        errors = []
+        for url in pin["urls"]:
+            try:
+                write_status(root, state="downloading", done=0, total=pin["archive_size"])
+                download(url, part, pin, root, opener)
+                if part.stat().st_size == pin["archive_size"] and digest(part) == pin["archive_sha256"]:
+                    break
+                part.unlink()
+                errors.append("checksum mismatch")
+            except (OSError, ValueError) as error:
+                errors.append(type(error).__name__)
+        else:
+            raise ValueError("Proton base download failed: " + ", ".join(errors))
+        report("verified Proton base " + pin["version"] + "; extracting")
+        with tempfile.TemporaryDirectory(prefix=".extract-", dir=root) as temporary:
+            extracted = extract_base(part, Path(temporary), pin["extracted_size"])
+            check_links(extracted)
+            verify_stock(extracted, read_pins(bundle))
+            final = base_path(pin, root)
+            final.parent.mkdir()
+            os.rename(extracted, final)
+            (final.parent / BASE_RECEIPT).write_text(
+                json.dumps({"archive_sha256": pin["archive_sha256"]}) + "\n")
+        part.unlink()
+        write_status(root, state="ready")
+        report("Proton base " + pin["version"] + " ready")
+        return ready_base(bundle, root)
+
+
+def fetch_main(steam):
+    root = base_root()
+    try:
+        fetch_base(steam)
+        return 0
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        write_status(root, state="error", error=type(error).__name__)
+        log("Proton base not ready: " + str(error))
+        return 1
+
+
 def mapping_name(text, vdf):
     return vdf["vdf_entries"](text)[0].get(tuple(x.lower() for x in (*MAPPING, "name")), (None,))[0]
 
 
 def auto(steam, *, bundle=HERE, vdf=None, clone=clone_reflink,
-         is_busy=processes_busy, report=log):
+         is_busy=processes_busy, report=log, root=None):
     """Pre-Steam entry point: preserve custom choices and every localconfig byte."""
     steam = Path(steam)
     try:
@@ -714,14 +998,18 @@ def auto(steam, *, bundle=HERE, vdf=None, clone=clone_reflink,
         if name == NAME and not owned:
             report("unowned camera mapping; leaving settings unchanged")
             return None
-        stock = None if owned else installed_stock(steam, vdf)
+        # Steam's Proton Experimental changes with every update; the verified
+        # download of the supported build stands in for it (fetch_base).
+        stock = select_stock(steam, vdf, bundle, root)
         if stock is None and not owned:
-            report("stock Proton download is not ready; leaving settings unchanged")
+            report("supported Proton base is not ready yet; leaving settings unchanged")
             return None
         managed = prepare(steam, stock, bundle=bundle, vdf=vdf, clone=clone,
                           is_busy=is_busy, report=report)
         if not managed or is_busy():
             return None
+        if current_tool(steam, bundle):
+            remove_bases(root)  # the private tool is a full independent copy
         # Never overwrite a change made since the initial read.
         if config.read_text() != original:
             report("Steam config changed during preparation; leaving mapping unchanged")
@@ -744,10 +1032,15 @@ def auto(steam, *, bundle=HERE, vdf=None, clone=clone_reflink,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--auto", action="store_true", required=True,
-                        help="prepare and safely select the private tool before Steam starts")
-    parser.parse_args()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--auto", action="store_true",
+                      help="prepare and safely select the private tool before Steam starts")
+    mode.add_argument("--fetch-base", action="store_true",
+                      help="download the verified Proton base when the private tool needs one")
+    args = parser.parse_args()
     steam = Path(os.environ.get("STEAMAC_STEAM_ROOT", str(Path.home() / ".local/share/Steam")))
+    if args.fetch_base:
+        sys.exit(fetch_main(steam))
     auto(steam)
     # Optional preparation must never prevent Steam from starting.
 

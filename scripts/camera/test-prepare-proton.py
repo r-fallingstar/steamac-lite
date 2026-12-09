@@ -2,12 +2,14 @@
 """Small isolated fixtures: no Btrfs, installed Proton, VM, build, or large copy."""
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -84,6 +86,11 @@ class PreparationTest(unittest.TestCase):
         self.clone_count = 0
         self.messages = []
         self.source_before = self.inventory(self.stock)
+        # Downloaded bases go to a fixture directory, never the developer's home.
+        self.base_root = self.base / "proton-base"
+        environment = patch.dict(os.environ, {"STEAMAC_PROTON_BASE": str(self.base_root)})
+        environment.start()
+        self.addCleanup(environment.stop)
 
     @staticmethod
     def inventory(root):
@@ -1974,7 +1981,7 @@ class PreparationTest(unittest.TestCase):
     def test_bundled_launcher_policy_pins_live_source_not_reference(self):
         policy = m.read_launcher_policy(ROOT / "guest/camera")
         self.assertEqual(policy, {"schema": 1, "policy_version": 1, "source_sha256":
-                         "6d0cd1d4196d73a970ed4ce2e569f3a2003beae3beb0c7951fa08c22cd2772a1"})
+                         "43043f73954eee6c9e76ce5ba9185fa290cd6262576de975029fc3b00c585b23"})
 
     def test_stage_camera_includes_regular_nonexecutable_launcher_policy(self):
         stager = module("fixture_stage_camera", ROOT / "scripts/lite/stage-camera.py")
@@ -1987,9 +1994,12 @@ class PreparationTest(unittest.TestCase):
         source = root / "guest/camera"
         source.mkdir(parents=True)
         for name in ("start-camera", "prepare-proton.py", "init-home.py", "proton-camera.json",
-                     "video-launcher.json", "NOTICE"):
+                     "video-launcher.json", "proton-base.json", "NOTICE"):
             shutil.copyfile(ROOT / "guest/camera" / name, source / name)
         (source / "proton-camera.json").write_text(json.dumps(self.pins))
+        base_pin = json.loads((ROOT / "guest/camera/proton-base.json").read_text())
+        base_pin["version_sha256"] = self.pins["stock_version_sha256"]
+        (source / "proton-base.json").write_text(json.dumps(base_pin))
         for name in ("camera-agent", "v4l2loopback.ko", "proton/qcap.dll"):
             path = runtime / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -2010,6 +2020,13 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(staged.read_bytes(), (ROOT / "guest/camera/video-launcher.json").read_bytes())
         self.assertFalse(staged.is_symlink())
         self.assertEqual(staged.stat().st_mode & 0o777, 0o644)
+        # The Proton base download is staged with its pin and an enabled user service.
+        self.assertEqual((layer / "usr/lib/steamac/camera/proton-base.json").read_bytes(),
+                         (source / "proton-base.json").read_bytes())
+        unit = layer / "usr/lib/systemd/user/steamac-proton-base.service"
+        self.assertIn("prepare-proton.py --fetch-base", unit.read_text())
+        self.assertEqual(os.readlink(layer / "usr/lib/systemd/user/default.target.wants/steamac-proton-base.service"),
+                         "../steamac-proton-base.service")
 
     def configure_fixture(self):
         setup.STEAM, setup.STATE = self.steam, self.base / "setup-state"
@@ -2020,7 +2037,9 @@ class PreparationTest(unittest.TestCase):
         def prepare(steam, stock, **kwargs):
             return m.prepare(steam, stock, bundle=self.bundle, clone=self.clone,
                              is_busy=lambda: False, report=self.messages.append, **kwargs)
-        api = {"prepare": prepare, "ready_tool": m.ready_tool}
+        api = {"prepare": prepare, "ready_tool": m.ready_tool,
+               "select_stock": lambda steam, vdf: m.select_stock(steam, vdf, self.bundle),
+               "base_status": lambda steam, vdf: m.base_status(steam, vdf, self.bundle)}
         for name, replacement in {
             "camera_api": lambda: api,
             "steam_running": lambda: False,
@@ -2090,6 +2109,207 @@ class PreparationTest(unittest.TestCase):
         self.assertTrue(setup.compatible_launch(setup.value(self.local.read_text(), setup.LAUNCH)))
         self.assertEqual(setup.value((setup.STATE / "config-backups/1234/localconfig.vdf").read_text(), setup.LAUNCH), launch)
 
+
+    # Steam replaces Proton Experimental on its own schedule. The private tool's
+    # payloads fit one exact build, so a verified download of that build stands
+    # in for Steam's copy when the two differ.
+    def base_fixture(self, payload=None):
+        if payload is None:
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w:xz") as archive:
+                archive.add(self.stock, arcname="proton")
+            payload = data.getvalue()
+        pin = {"schema": 1, "version": "experimental-known", "depot": 1493711, "depot_manifest": "1",
+               "version_sha256": self.pins["stock_version_sha256"],
+               "archive_sha256": m.hashlib.sha256(payload).hexdigest(), "archive_size": len(payload),
+               "extracted_size": 1024**2, "urls": ["https://fixture.invalid/base.tar.xz"]}
+        (self.bundle / m.BASE_PIN).write_text(json.dumps(pin))
+        return payload
+
+    def steam_updates_proton(self):
+        (self.stock / "version").write_bytes(b"experimental-newer-x86_64\n")
+        self.source_before = self.inventory(self.stock)
+
+    @staticmethod
+    def opener(payload, calls, fail_after=None):
+        def urlopen(request, timeout):
+            calls.append(request.get_header("Range"))
+            start = int(request.get_header("Range")[6:-1]) if request.get_header("Range") else 0
+            body = io.BytesIO(payload[start:])
+            class Response:
+                status = 206 if start else 200
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args):
+                    return False
+                def read(self, size):
+                    if fail_after is not None and body.tell() >= fail_after:
+                        raise OSError("connection reset")
+                    return body.read(min(size, fail_after - body.tell()) if fail_after else size)
+            return Response()
+        return urlopen
+
+    def fetch(self, payload, calls=None, **kwargs):
+        calls = [] if calls is None else calls
+        return m.fetch_base(self.steam, bundle=self.bundle, vdf=VDF, report=self.messages.append,
+                            opener=self.opener(payload, calls, **kwargs))
+
+    def base_entries(self):
+        return sorted(p.name for p in self.base_root.iterdir() if p.name not in (m.BASE_LOCK, m.BASE_STATUS))
+
+    def test_base_download_makes_private_tool_default_after_steam_updates_proton(self):
+        payload = self.base_fixture()
+        self.steam_updates_proton()
+        self.assertIsNone(self.auto())
+        self.assert_not_published()
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "waiting")
+        calls = []
+        base = self.fetch(payload, calls)
+        self.assertEqual(calls, [None])
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "ready")
+        self.assertEqual(m.select_stock(self.steam, VDF, self.bundle), base)
+        self.assertEqual(self.auto(), m.NAME)
+        self.assertEqual(m.mapping_name(self.config.read_text(), VDF), m.NAME)
+        self.assertEqual((self.target / "version").read_bytes(), b"experimental-known-x86_64\n")
+        self.assertEqual(m.snapshot_receipt(self.target)["pins"], self.pins)
+        self.assertEqual(os.readlink(self.target / "files/bin/wine"), "wine64")
+        # The private tool is an independent copy: the download is removed.
+        self.assertFalse(base.exists())
+        self.assertEqual(self.base_entries(), [])
+        self.assert_source_unchanged()
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "not-needed")
+        self.assertIsNone(self.fetch(payload, calls))
+        self.assertEqual(len(calls), 1)
+
+    def test_base_not_downloaded_when_steam_proton_is_the_supported_build(self):
+        payload = self.base_fixture()
+        calls = []
+        self.assertIsNone(self.fetch(payload, calls))
+        self.assertEqual(calls, [])
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "not-needed")
+        self.assertEqual(self.auto(), m.NAME)
+
+    def test_base_checksum_mismatch_is_rejected(self):
+        payload = self.base_fixture()
+        self.steam_updates_proton()
+        with self.assertRaisesRegex(ValueError, "download failed: checksum mismatch"):
+            self.fetch(payload[:-1] + bytes([payload[-1] ^ 1]))
+        self.assertEqual(self.base_entries(), [])
+        self.assertIsNone(m.ready_base(self.bundle))
+        self.assertIsNone(self.auto())
+        self.assert_not_published()
+
+    def test_base_download_resumes_with_range(self):
+        payload = self.base_fixture()
+        self.steam_updates_proton()
+        calls = []
+        half = len(payload) // 2
+        with self.assertRaisesRegex(ValueError, "download failed"):
+            self.fetch(payload, calls, fail_after=half)
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "downloading")
+        self.assertIsNotNone(self.fetch(payload, calls))
+        self.assertEqual(calls, [None, "bytes=%d-" % half])
+        self.assertEqual(self.auto(), m.NAME)
+
+    def test_base_status_reports_download_errors(self):
+        self.base_fixture()
+        self.steam_updates_proton()
+        with patch.object(m, "fetch_base", side_effect=ValueError("offline")):
+            self.assertEqual(m.fetch_main(self.steam), 1)
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle),
+                         {"state": "error", "error": "ValueError"})
+
+    def test_base_rejects_unsafe_archive_members(self):
+        for name, kind, link in (("proton/../escape", tarfile.REGTYPE, ""),
+                                 ("proton/files/evil", tarfile.SYMTYPE, "/etc/passwd"),
+                                 ("proton/files/link", tarfile.LNKTYPE, "proton/version"),
+                                 ("other/file", tarfile.REGTYPE, "")):
+            with self.subTest(name=name):
+                data = io.BytesIO()
+                with tarfile.open(fileobj=data, mode="w:xz") as archive:
+                    archive.add(self.stock, arcname="proton")
+                    item = tarfile.TarInfo(name)
+                    item.type, item.linkname = kind, link
+                    archive.addfile(item, io.BytesIO(b""))
+                payload = self.base_fixture(data.getvalue())
+                self.steam_updates_proton()
+                with self.assertRaisesRegex(ValueError, "Proton base"):
+                    self.fetch(payload)
+                self.assertFalse((self.base_root / "escape").exists())
+                self.assertIsNone(m.ready_base(self.bundle))
+                (self.stock / "version").write_bytes(b"experimental-known-x86_64\n")
+
+    def test_base_that_is_not_the_pinned_build_is_rejected(self):
+        payload = self.base_fixture()
+        pin = json.loads((self.bundle / m.BASE_PIN).read_text())
+        pin["version_sha256"] = "0" * 64
+        (self.bundle / m.BASE_PIN).write_text(json.dumps(pin))
+        self.steam_updates_proton()
+        with self.assertRaisesRegex(ValueError, "does not match the camera pins"):
+            self.fetch(payload)
+        self.assertEqual(m.base_status(self.steam, VDF, self.bundle)["state"], "unavailable")
+
+    def new_base_bundle(self):
+        """Steam updated Proton and a new app bundle targets that build."""
+        (self.stock / "version").write_bytes(b"experimental-newer-x86_64\n")
+        (self.bundle / "proton/qcap.dll").write_bytes(b"patched camera PE for newer Wine")
+        self.pins = {key: m.digest(self.stock / relative) for relative, key in m.PINS.items()}
+        self.pins["patched_pe_sha256"] = m.digest(self.bundle / "proton/qcap.dll")
+        (self.bundle / "proton-camera.json").write_text(json.dumps(self.pins))
+        self.source_before = self.inventory(self.stock)
+
+    def test_incomplete_snapshot_of_earlier_base_is_rebuilt_on_new_base(self):
+        self.assertEqual(self.auto(), m.NAME)
+        self.new_base_bundle()
+        self.assertTrue(m.base_needed(self.steam, VDF, self.bundle) is False)
+        self.assertEqual(self.auto(), m.NAME)
+        receipt = m.snapshot_receipt(self.target)
+        self.assertEqual(receipt["pins"], self.pins)
+        self.assertEqual((self.target / "version").read_bytes(), b"experimental-newer-x86_64\n")
+        self.assertEqual((self.target / m.PE).read_bytes(), b"patched camera PE for newer Wine")
+        self.assertFalse((self.target.parent / m.BACKUP).exists())
+        self.assertFalse((self.target.parent / m.CLEANUP).exists())
+        self.assertEqual(self.clone_count, 2)
+        self.assert_source_unchanged()
+
+    def test_incomplete_snapshot_of_earlier_base_waits_for_new_base(self):
+        self.assertEqual(self.auto(), m.NAME)
+        before = self.inventory(self.target)
+        self.new_base_bundle()
+        (self.stock / "version").write_bytes(b"experimental-even-newer-x86_64\n")
+        self.assertTrue(m.base_needed(self.steam, VDF, self.bundle))
+        self.assertEqual(self.auto(), m.NAME)  # the earlier snapshot stays selected
+        self.assertEqual(self.inventory(self.target), before)
+        self.assertEqual(self.clone_count, 1)
+
+    def test_complete_snapshot_of_earlier_base_is_kept(self):
+        self.add_stock_media()
+        self.add_video()
+        self.add_media()
+        self.assertEqual(self.auto(), m.NAME)
+        before = self.inventory(self.target)
+        self.new_base_bundle()
+        (self.stock / "version").write_bytes(b"experimental-even-newer-x86_64\n")
+        self.assertFalse(m.base_needed(self.steam, VDF, self.bundle))
+        self.assertEqual(self.auto(), m.NAME)
+        self.assertEqual(self.inventory(self.target), before)
+        self.assertEqual(self.clone_count, 1)
+        self.assertIn("keeping the private Proton built for an earlier base", self.messages)
+
+    def test_setup_waits_for_base_then_selects_private_tool(self):
+        self.configure_fixture()
+        payload = self.base_fixture()
+        self.steam_updates_proton()
+        with self.assertRaisesRegex(RuntimeError, "proton-pending"):
+            setup.configure(self.local)
+        self.assertEqual(self.config.read_text(), ORIGINAL)
+        self.assertEqual(setup.proton_base()["state"], "waiting")
+        self.fetch(payload)
+        self.assertIsNone(setup.proton_base())
+        setup.configure(self.local)
+        self.assertEqual(m.mapping_name(self.config.read_text(), VDF), m.NAME)
+        self.assertEqual((self.target / "version").read_bytes(), b"experimental-known-x86_64\n")
+        self.assert_source_unchanged()
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "version": "experimental-11.0-20261123b-x86_64",
+  "version_sha256": "4e659ac0b6659b5696ab12c1dea8cf2c32704fbe57bffe90c66ff04524fcff7f",
+  "depot": 1493711,
+  "depot_manifest": "2428683667211164822",
+  "archive_sha256": "376930725a36aa99c9e8deddaa9868f16076b1d9ebeb2541810f864c9c17f37e",
+  "archive_size": 324142668,
+  "extracted_size": 1476812950,
+  "urls": [
+    "https://github.com/r-fallingstar/steamac-lite/releases/download/proton-base-20261123b/proton-experimental-11.0-20261123b-x86_64.tar.xz"
+  ]
+}

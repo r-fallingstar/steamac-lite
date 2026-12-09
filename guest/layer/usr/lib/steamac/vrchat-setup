@@ -154,10 +154,31 @@ def camera_proton(proton):
     try:
         api = camera_api()
         if api:
-            return api["prepare"](STEAM, proton, vdf=VDF)
+            # Steam's Proton Experimental only when it is the supported build;
+            # otherwise the verified download of that build.
+            stock = api["select_stock"](STEAM, VDF)
+            return api["prepare"](STEAM, stock, vdf=VDF)
     except (OSError, ValueError, KeyError) as error:
         print("vrchat-setup: camera Proton unavailable: " + str(error), file=sys.stderr)
     return None
+
+
+def proton_base():
+    """None when the private Proton can be prepared now, else the download status."""
+    try:
+        api = camera_api()
+        if not api:
+            return None
+        status = api["base_status"](STEAM, VDF)
+        return None if status.get("state") in ("ready", "not-needed", "unavailable") else status
+    except (OSError, ValueError, KeyError) as error:
+        print("vrchat-setup: Proton base status unavailable: " + str(error), file=sys.stderr)
+        return None
+
+
+def start_base_download():
+    subprocess.run(["systemctl", "--user", "start", "--no-block", "steamac-proton-base.service"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 def conflicts(local):
@@ -238,6 +259,10 @@ def configure(local, replace=False):
     eac, fex, proton = tool("1826330"), tool("3127680"), tool("1493710")
     if not all((eac, fex, proton)):
         raise RuntimeError("downloads-pending")
+    # VRChat's video and camera need the private Proton: never finish with
+    # plain Proton Experimental while its base is still downloading.
+    if proton_base():
+        raise RuntimeError("proton-pending")
     managed = camera_proton(proton)
     # A known private snapshot retains its own architecture after stock updates.
     # DXMT and the patched FEX require the x86-64 Proton, not ARM64EC Wine.
@@ -309,7 +334,7 @@ def run_ui():
     close = Gtk.Button(label=tr("あとで設定する", "Set up later"))
     row.pack_start(retry, False, False, 0)
     row.pack_end(close, False, False, 0)
-    pending = {"appid": None, "error": None}
+    pending = {"appid": None, "error": None, "base": None}
 
     def finish(*_):
         Gtk.main_quit()
@@ -346,6 +371,20 @@ def run_ui():
                 label.set_text(tr("既存の互換ツールまたは起動オプションがあります。置き換える場合は「既存のVRChat向け設定を置き換える」にチェックを入れて「再試行」を押してください。",
                                   "Existing compatibility settings or launch options were found. Select Replace and Retry to change them."))
                 return True
+            base = proton_base()
+            if base:
+                if base.get("state") == "error" and not force:
+                    label.set_text(tr("VRChat用のProton（動画・カメラ対応）をダウンロードできませんでした。ネットワーク接続とディスクの空き容量を確認して「再試行」を押してください。",
+                                      "Could not download the Proton for VRChat (video and camera support). Check the network and free disk space, then Retry."))
+                    return True
+                if pending["base"] != "started" or force:
+                    start_base_download()
+                    pending["base"] = "started"
+                done, total = base.get("done", 0), base.get("total", 0)
+                progress = f" {min(99, done * 100 // total)}%" if base.get("state") == "downloading" and total else ""
+                label.set_text(tr(f"VRChat用のProton（動画・カメラ対応）を準備しています…{progress}\n完了まで数分かかることがあります。",
+                                  f"Preparing the Proton for VRChat (video and camera support)…{progress}\nThis can take a few minutes."))
+                return True
             if busy():
                 label.set_text(tr("ゲームの終了を待っています。Steamのゲームをすべて終了すると設定を続けます。",
                                   "Waiting for games to exit. Close all Steam games to continue."))
@@ -378,6 +417,7 @@ def run_ui():
                 "game-running": tr("Steamまたはゲームが終了していません。ゲームを終了して、再試行してください。", "Steam or a game is still running. Close games and retry."),
                 "custom-settings": tr("既存のVRChat向け設定があります。置き換える場合は「既存のVRChat向け設定を置き換える」にチェックを入れて再試行してください。", "Existing VRChat settings were found. Select Replace and retry."),
                 "downloads-pending": tr("必要なツールのダウンロードが完了していません。Steamのダウンロード画面を確認して再試行してください。", "Required downloads are incomplete. Check Steam Downloads and retry."),
+                "proton-pending": tr("VRChat用のProton（動画・カメラ対応）の準備が完了していません。しばらく待ってから再試行してください。", "The Proton for VRChat (video and camera support) is not ready yet. Wait a moment and retry."),
                 "proton-architecture": tr("対応するProton Experimental（x86_64版）を確認できません。SteamでProton Experimentalのインストール状態を確認してください。", "The required x86_64 Proton Experimental was not found. Check its installation in Steam."),
                 "OSError": tr("ファイルを書き込めませんでした。ディスクの空き容量とアクセス権を確認して再試行してください。", "Could not write files. Check free disk space and permissions, then retry."),
                 "ValueError": tr("ツールまたは設定ファイルの検証に失敗しました。Steamでツールのファイルを検証し、アプリの入手元も確認してください。", "Tool or configuration verification failed. Verify tool files in Steam and check the app download."),
