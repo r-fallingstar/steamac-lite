@@ -14,6 +14,11 @@
 #   foreign   payload A, a Proton update that leaves vrclient_x64 alone (new version file only), payload B (another
 #             bundle's layer), off: Proton's files are back (before: A's patched files were kept as "originals")
 #   noorig    our file with no kept original: it stays, a WARNING names Verify integrity, no "back" claim
+#   private   the private VRChat Proton (compatibilitytools.d/steamac-camera with its receipt, Lite.14+) is patched
+#             like Proton Experimental and comes back byte for byte; a rebuilt private tool (new stock files and
+#             version) is re-patched; a directory of that name without the receipt is left alone
+#   clone     a private tool cloned from an already patched Proton Experimental: "off" puts Valve's file back from
+#             Experimental's kept original, even after Experimental itself was updated meanwhile
 # usage: scripts/test/steam-vr-path.sh
 set -u
 S=$(cd "$(dirname "$0")/../.." && pwd)/guest/layer/usr/lib/steamac/steam-vr-path
@@ -94,7 +99,46 @@ run "steamac.vr=1" "$X"; echo 3 > "$P/version"; run "steamac.vr=1" "$XB"; run "s
 run "steamac.vr=1" "$XB"; rm -f "$T/state/orig/x86_64-windows/vrclient_x64.dll"; : > "$T/log"; run "steamac.vr=0" "$XB"
 cmp -s "$W/x86_64-windows/vrclient_x64.dll" "$XB/x86_64-windows/vrclient_x64.dll" || fail noorig "patched dll changed without a kept original"
 [ "$(tr -d u < "$W/x86_64-unix/vrclient_x64.so")" = "" ] || fail noorig "kept .so not restored"
-grep -q "WARNING: no original of vrclient_x64.dll kept.*Verify integrity" "$T/log" || fail noorig "no warning: $(cat "$T/log")"
+grep -q "WARNING: no original of.*vrclient_x64.dll kept.*Verify integrity" "$T/log" || fail noorig "no warning: $(cat "$T/log")"
 grep -q "vrclient_x64 and openvrpaths.vrpath back" "$T/log" && fail noorig "claims Proton's files back"
+
+# private: fresh stock Experimental, then a private tool built from the Proton base download
+blob "$W/x86_64-windows/vrclient_x64.dll" v; blob "$W/x86_64-unix/vrclient_x64.so" u; echo 1 > "$P/version"
+rm -rf "$T/state"; : > "$T/log"
+C=$ST/compatibilitytools.d/steamac-camera; CW=$C/files/lib/wine
+mkprivate() { rm -rf "$C"; blob "$CW/x86_64-windows/vrclient_x64.dll" "$1"; blob "$CW/x86_64-unix/vrclient_x64.so" "$2"
+  blob "$CW/x86_64-windows/qcap.dll" k; echo "$3" > "$C/version"; echo '{"tool":"steamac_camera"}' > "$C/.steamac-camera.json"; }
+mkprivate a b base1; pstock=$(snap)
+run "steamac.vr=1"
+for f in x86_64-windows/vrclient_x64.dll x86_64-unix/vrclient_x64.so; do
+  cmp -s "$CW/$f" "$X/$f" || fail private "$f not installed in the private tool"
+  cmp -s "$W/$f" "$X/$f" || fail private "$f not installed in Proton Experimental"
+done
+[ "$(snap | grep -E 'qcap|steamac-camera.json|steamac-camera/version')" = "$(echo "$pstock" | grep -E 'qcap|steamac-camera.json|steamac-camera/version')" ] \
+  || fail private "files the private receipt owns changed"
+p1=$(snap); run "steamac.vr=1"; [ "$(snap)" = "$p1" ] || fail private "second run changed files"
+run "steamac.vr=0"; [ "$(snap)" = "$pstock" ] || fail private "not back byte for byte: $(diff <(echo "$pstock") <(snap) | head -4 | tr '\n' '|')"
+[ -e "$T/state" ] && fail private "state dir left"
+# rebuilt on a new base while VR is on
+run "steamac.vr=1"; mkprivate c d base2; rstock=$(snap | grep steamac-camera)
+run "steamac.vr=1"; cmp -s "$CW/x86_64-windows/vrclient_x64.dll" "$X/x86_64-windows/vrclient_x64.dll" || fail private "rebuilt tool not re-patched"
+run "steamac.vr=0"; [ "$(snap | grep steamac-camera)" = "$rstock" ] || fail private "rebuilt tool's stock files not back"
+# no receipt: not ours
+rm -f "$C/.steamac-camera.json"; nr=$(snap | grep steamac-camera)
+run "steamac.vr=1"; [ "$(snap | grep steamac-camera)" = "$nr" ] || fail private "a steamac-camera directory without the receipt was touched"
+run "steamac.vr=0"
+
+# clone: Experimental patched, then the private tool cloned from it, then Experimental updated, then off
+rm -rf "$C" "$T/state"; : > "$T/log"
+run "steamac.vr=1"; mkdir -p "$(dirname "$C")"; cp -a "$P" "$C"; echo '{"tool":"steamac_camera"}' > "$C/.steamac-camera.json"
+run "steamac.vr=1"
+blob "$W/x86_64-windows/vrclient_x64.dll" w; blob "$W/x86_64-unix/vrclient_x64.so" x; echo 9 > "$P/version"
+run "steamac.vr=1"; run "steamac.vr=0"
+[ "$(tr -d v < "$CW/x86_64-windows/vrclient_x64.dll")" = "" ] && [ "$(tr -d u < "$CW/x86_64-unix/vrclient_x64.so")" = "" ] \
+  || fail clone "the cloned private tool did not get Valve's vrclient_x64 back"
+[ "$(tr -d w < "$W/x86_64-windows/vrclient_x64.dll")" = "" ] || fail clone "updated Experimental's file not back"
+grep -q WARNING "$T/log" && fail clone "warned: $(cat "$T/log")"
+[ -e "$T/state" ] && fail clone "state dir left"
+rm -rf "$C"
 
 if [ $fails -eq 0 ]; then echo "PASS steam-vr-path"; else cat "$T/log"; exit 1; fi

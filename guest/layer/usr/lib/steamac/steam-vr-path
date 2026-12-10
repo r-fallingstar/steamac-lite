@@ -1,6 +1,6 @@
 #!/bin/bash
 # steamac: the launcher's Settings > Advanced "VR (experimental)" (kernel command line steamac.vr=1) for Proton.
-#   on   Proton Experimental's vrclient_x64 (PE dll and its unixlib) becomes the patched build that submits DXMT
+#   on   Proton Experimental's and the private VRChat Proton's vrclient_x64 (PE dll and its unixlib) becomes the patched build that submits DXMT
 #        textures (guest/proton-vrclient), and ~/.config/openvr/openvrpaths.vrpath names our OpenVR runtime
 #        (guest/vr) as the first runtime: Proton's own setup_openvr_paths() turns that entry into PROTON_VR_RUNTIME
 #        for every game it starts. The runtime is copied to $STATE/runtime under $HOME: the game's unixlib dlopens
@@ -14,7 +14,8 @@
 # VR needs the DXMT payload that carries the VR link (steam-gfx-path's $DXMT: winemetal.so with wmtr_vr_call, built
 # from wmtr/ with the VR eye-texture export). With an older DXMT payload the game would get the patched vrclient but
 # no host link, so VR stays off and Proton stays stock.
-# Idempotent; runs as an ExecStartPre of steam.service (Steam is not running then).
+# Idempotent; runs as an ExecStartPre of steam.service (Steam is not running then), again after
+# camera/prepare-proton.py --auto so that a private tool built at this start is patched too.
 # Test overrides: STEAMAC_CMDLINE, STEAMAC_STEAM_ROOT, STEAMAC_VR_DIR, STEAMAC_DXMT_DIR, STEAMAC_VR_STATE, XDG_CONFIG_HOME.
 set -uo pipefail
 
@@ -45,36 +46,67 @@ vrpath_json() { # runtime dir, state dir: Proton reads runtime[0]; config/log ar
         "$2/config" "$2/log" "$1"
 }
 
-# Our vrclient_x64 file in Proton's tree (path under files/lib/wine): this payload's, one this script installed
-# (checksums kept until "off" has put Proton's back), or any build of the patched PE dll (another steamac layer's
-# payload, e.g. after switching between app bundles on one guest disk).
-ours() {
-    local W=$PROTON/files/lib/wine c; c=$(sum "$W/$1"); [[ -n $c ]] || return 1
-    cmp -s "$PAYLOAD/$1" "$W/$1" || grep -qx "$c" "$STATE/orig/installed" 2>/dev/null \
-        || { [[ $1 == *.dll ]] && grep -aq load_compositor_texture_dxmt "$W/$1"; }
+# The Proton trees VR patches: Steam's Proton Experimental (originals kept in $STATE/orig, as before) and SteamAC
+# Lite's private VRChat Proton (compatibilitytools.d/steamac-camera, made by camera/prepare-proton.py; originals in
+# $STATE/orig-steamac-camera). Since Lite.14 VRChat runs in the private tool by default, built from Steam's Proton or
+# from the unmodified Proton base download: its vrclient_x64 is Valve's and cannot hand DXMT eye textures to the Mac
+# (tracking and audio still work, the headset gets no picture). The private tool's receipt does not own vrclient_x64,
+# so replacing it there leaves the snapshot valid. Only a directory with the tool's receipt is touched.
+PRIVATE="$STEAM/compatibilitytools.d/steamac-camera"
+trees() { # "tree<TAB>backup dir" lines for the trees that exist
+    printf '%s\t%s\n' "$PROTON" "$STATE/orig"
+    [[ -d $PRIVATE && ! -L $PRIVATE && -f $PRIVATE/.steamac-camera.json ]] && printf '%s\t%s\n' "$PRIVATE" "$STATE/orig-steamac-camera"
+    return 0
 }
 
-apply() {
-    local W=$PROTON/files/lib/wine B=$STATE/orig f changed=0
-    [[ -d $W/x86_64-windows ]] || { log "no Proton Experimental in $STEAM"; return 0; }
+# Our vrclient_x64 file in a Proton tree (tree, backup dir, path under files/lib/wine): this payload's, one this script
+# installed (checksums kept until "off" has put Proton's back), or any build of the patched PE dll (another steamac
+# layer's payload, e.g. after switching between app bundles on one guest disk, or a private tool cloned from an
+# already patched Proton Experimental).
+ours() {
+    local W=$1/files/lib/wine c; c=$(sum "$W/$3"); [[ -n $c ]] || return 1
+    cmp -s "$PAYLOAD/$3" "$W/$3" || grep -qx "$c" "$2/installed" 2>/dev/null \
+        || { [[ $3 == *.dll ]] && grep -aq load_compositor_texture_dxmt "$W/$3"; }
+}
+
+apply_tree() { # tree, backup dir
+    local P=$1 B=$2 W=$1/files/lib/wine f changed=0
     mkdir -p "$B/x86_64-windows" "$B/x86_64-unix" || return 1
     # a new Proton version: a kept original is stale where Proton rewrote the file; where ours is still there (an
     # update that did not touch vrclient_x64) it is still Proton's and stays
-    if [[ -f $B/version && $(sum "$PROTON/version") != "$(cat "$B/version")" ]]; then
-        for f in $FILES; do ours "$f" || rm -f "$B/$f"; done
+    if [[ -f $B/version && $(sum "$P/version") != "$(cat "$B/version")" ]]; then
+        for f in $FILES; do ours "$P" "$B" "$f" || rm -f "$B/$f"; done
+    fi
+    # a private tool cloned from an already patched Proton Experimental of the same build has no Valve file of its
+    # own: keep Experimental's kept original (the same file) for "off", before Experimental moves on
+    if [[ $P != "$PROTON" && -f $STATE/orig/version && $(sum "$P/version") == "$(cat "$STATE/orig/version")" ]]; then
+        for f in $FILES; do
+            [[ ! -f $B/$f && -f $STATE/orig/$f ]] && ours "$P" "$B" "$f" && { cp -f "$STATE/orig/$f" "$B/$f" || return 1; }
+        done
     fi
     for f in $FILES; do
         cmp -s "$PAYLOAD/$f" "$W/$f" && continue
         # keep Proton's file unless it is one this script installed (an earlier payload)
-        if ! ours "$f"; then
+        if ! ours "$P" "$B" "$f"; then
             [[ -f $W/$f ]] && { cp -f "$W/$f" "$B/$f" || return 1; }
         fi
         cp -f "$PAYLOAD/$f" "$W/$f.steamac-tmp" && mv -f "$W/$f.steamac-tmp" "$W/$f" || return 1
         sum "$W/$f" >> "$B/installed"
         changed=1
     done
-    sum "$PROTON/version" > "$B/version"
-    (( changed )) && log "patched vrclient_x64 in $PROTON"
+    sum "$P/version" > "$B/version"
+    (( changed )) && log "patched vrclient_x64 in $P"
+    return 0
+}
+
+apply() {
+    local P B any=0
+    while IFS=$'\t' read -r P B; do
+        [[ -d $P/files/lib/wine/x86_64-windows ]] || continue
+        any=1
+        apply_tree "$P" "$B" || return 1
+    done < <(trees)
+    (( any )) || { log "no Proton Experimental in $STEAM"; return 0; }
 
     # the runtime, where the container sees it (home is shared, the guest's /usr is not)
     local R=$STATE/runtime/bin/linux64
@@ -95,27 +127,41 @@ apply() {
     return 0
 }
 
-restore() {
-    local W=$PROTON/files/lib/wine B=$STATE/orig f keep=0 broken=""
-    [[ -d $STATE ]] || return 0
+restore_tree() { # tree, backup dir; sets keep=1 when a kept original must stay, appends to broken
+    local P=$1 B=$2 W=$1/files/lib/wine f src
     for f in $FILES; do
         # Proton's own file is there (never replaced, or an update restored it): a kept original is stale
-        ours "$f" || continue
-        if [[ -f $B/$f ]]; then
+        ours "$P" "$B" "$f" || continue
+        src=$B/$f
+        # a private tool cloned from an already patched Proton Experimental of the same build: Experimental's kept
+        # original is the same Valve file
+        if [[ ! -f $src && $P != "$PROTON" && -f $STATE/orig/$f && -f $STATE/orig/version \
+              && $(sum "$P/version") == "$(cat "$STATE/orig/version")" ]]; then src=$STATE/orig/$f; fi
+        if [[ -f $src ]]; then
             # a kept original is deleted only once it is back in place
-            cp -f "$B/$f" "$W/$f.steamac-tmp" && mv -f "$W/$f.steamac-tmp" "$W/$f" \
-                || { log "cannot put Proton's $f back; keeping it in $B"; keep=1; }
+            cp -f "$src" "$W/$f.steamac-tmp" && mv -f "$W/$f.steamac-tmp" "$W/$f" \
+                || { log "cannot put Proton's $f back in $P; keeping it in $B"; keep=1; }
         else
-            broken+=" ${f##*/}"
+            broken+=" ${P##*/}:${f##*/}"
         fi
     done
+}
+
+restore() {
+    local P B keep=0 broken=""
+    [[ -d $STATE ]] || return 0
+    # the private tool first: it may fall back to Experimental's kept originals
+    while IFS=$'\t' read -r P B; do
+        [[ $P == "$PROTON" ]] || restore_tree "$P" "$B"
+    done < <(trees)
+    restore_tree "$PROTON" "$STATE/orig"
     if [[ -e $STATE/vrpath.kept ]]; then
         if [[ -f $STATE/vrpath.orig ]]; then cp -f "$STATE/vrpath.orig" "$VRPATH"
         elif [[ -f $VRPATH && $(cat "$VRPATH") == "$(vrpath_json "$STATE/runtime" "$STATE")" ]]; then rm -f "$VRPATH"; fi
     fi
-    if (( keep )); then find "$STATE" -mindepth 1 -maxdepth 1 ! -name orig -exec rm -rf {} +; else rm -rf "$STATE"; fi
+    if (( keep )); then find "$STATE" -mindepth 1 -maxdepth 1 ! -name 'orig*' -exec rm -rf {} +; else rm -rf "$STATE"; fi
     if [[ -n $broken ]]; then
-        log "WARNING: no original of${broken} kept; the patched file stays in $PROTON. Repair: in Steam, Proton - Experimental > Properties > Installed Files > Verify integrity of tool files"
+        log "WARNING: no original of${broken} kept; the patched file stays. Repair: in Steam, Proton - Experimental > Properties > Installed Files > Verify integrity of tool files (for steamac-camera: delete compatibilitytools.d/steamac-camera; VRChat setup rebuilds it)"
         return 0
     fi
     log "Proton's vrclient_x64 and openvrpaths.vrpath back"

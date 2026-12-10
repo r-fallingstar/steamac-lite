@@ -14,7 +14,8 @@ headset verification of this Lite release.
 
 Play a game in VR on a standalone headset streamed from the Mac. The Mac runs `steamac-vrhost`, a WiVRn-compatible
 server; the headset runs the stock **WiVRn v26.9** client (or Virtual Desktop, below). Inside SteamOS, the game talks to this fork's OpenVR runtime
-through a patched Proton `vrclient_x64`, and its eye images go over the DXMT path to the Mac, where they are encoded
+through a patched Proton `vrclient_x64` (installed by `steam-vr-path` into Proton Experimental and, since Lite.16, into
+the private VRChat Proton `steamac_camera` that VRChat runs in since Lite.14), and its eye images go over the DXMT path to the Mac, where they are encoded
 with VideoToolbox and streamed.
 
 **Status:** experimental, off by default, on this branch only. Verified on one Mac (M2 MacBook Air, 16 GB, macOS 27)

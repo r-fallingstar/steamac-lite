@@ -64,7 +64,10 @@ WantedBy=multi-user.target
     (wants / 'steamac-camera.service').symlink_to('../steamac-camera.service')
     dropin = layer / 'usr/lib/systemd/user/steam.service.d/90-steamac-camera.conf'
     dropin.parent.mkdir(parents=True, exist_ok=True)
-    dropin.write_text('[Service]\nExecStartPre=-/usr/bin/python3 /usr/lib/steamac/camera/prepare-proton.py --auto\n')
+    # steam-vr-path (50-steamac.conf) ran before this; run it again so that a private tool built at this start
+    # gets the VR vrclient_x64 too (VRChat runs in the private tool; without it the headset shows no picture).
+    dropin.write_text('[Service]\nExecStartPre=-/usr/bin/python3 /usr/lib/steamac/camera/prepare-proton.py --auto\n'
+                      'ExecStartPre=-/usr/lib/steamac/steam-vr-path\n')
     # Steam updates Proton Experimental on its own schedule. When the installed one
     # is not the build the private tool's payloads were made for, download that
     # exact build (pinned SHA-256) once; prepare-proton.py --auto uses it at the
