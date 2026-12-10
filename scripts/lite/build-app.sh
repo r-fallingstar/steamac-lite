@@ -158,6 +158,8 @@ done
 # Pinned, hashed FEX runtime: no build toolchain or third-party download on first run.
 python3 scripts/lite/verify-fex-runtime.py
 install -m755 guest/layer/usr/lib/steamac/vrchat-setup "$LAYER/usr/lib/steamac/vrchat-setup"
+# VR: patch the private VRChat Proton too (the donor's copy only patches Proton Experimental).
+install -m755 guest/layer/usr/lib/steamac/steam-vr-path "$LAYER/usr/lib/steamac/steam-vr-path"
 cp -a fex-eac/runtime "$LAYER/usr/lib/steamac/fex-eac-runtime"
 mkdir -p "$APP/Contents/Resources/licenses/FEX-EAC"
 cp -a fex-eac/runtime/licenses/. "$APP/Contents/Resources/licenses/FEX-EAC/"
